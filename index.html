@@ -556,7 +556,7 @@
   }
   @media(max-width:640px){
     .filters .count{flex:1 1 auto;text-align:left;margin:0;}
-    .filters select{flex:1 1 calc((100% - 16px) / 3);}
+    .filters select{flex:1 1 calc((100% - 8px) / 2);}
     #bulk-bar{padding:6px 6px 6px 12px;gap:4px;}
     #bulk-all .long{display:none;}
   }
@@ -720,6 +720,13 @@
     .setup-form .btn-primary{flex:1 1 100%;}
   }
   .bal-unset{color:var(--pend-text);font-weight:600;}
+  /* Monitor: conta, origem e selo "conferir" */
+  .r-acc{display:block;font-size:11.5px;color:var(--text-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .tag-review{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;font-weight:700;letter-spacing:.02em;color:var(--pend-text);background:var(--pend-dim);border:1px solid var(--pend);border-radius:5px;padding:0 6px;margin-right:6px;vertical-align:1px;cursor:pointer;text-transform:uppercase;}
+  .tag-review::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--pend);}
+  .tag-src{display:inline-block;font-size:10.5px;font-weight:600;color:var(--text-muted);background:var(--surface-3);border-radius:5px;padding:0 6px;margin-left:6px;vertical-align:1px;}
+  .bet-row.has-review{box-shadow:inset 3px 0 0 var(--pend);}
+  .acc-coll{display:inline-block;font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;background:var(--accent-dim);color:var(--accent);margin-left:6px;vertical-align:1px;}
   @media (prefers-reduced-motion: reduce){*{animation:none !important;transition:none !important;}}
 </style>
 </head>
@@ -774,6 +781,10 @@
 
   <!-- ===================== PAINEL ===================== -->
   <section class="view" data-view-panel="painel">
+    <div class="banner" id="review-banner" style="display:none;">
+      <span id="review-banner-text"></span>
+      <button type="button" class="btn-primary btn-sm" id="review-banner-btn">Ver fichas</button>
+    </div>
     <div class="banner" id="backup-banner" style="display:none;">
       <span id="backup-banner-text">Faz mais de 7 dias desde o último backup baixado.</span>
       <button type="button" class="btn-primary btn-sm" id="backup-banner-btn">Baixar backup</button>
@@ -901,6 +912,8 @@
       <select id="f-fsport"><option value="">Todos os esportes</option></select>
       <label class="sr-only" for="f-fresult">Resultado</label>
       <select id="f-fresult" data-cs-dots="1"><option value="">Todos os resultados</option></select>
+      <label class="sr-only" for="f-fsource">Origem</label>
+      <select id="f-fsource"><option value="">Todas as origens</option><option value="__review">Para conferir</option><option value="api">API</option><option value="robo">Robô</option><option value="print">Print</option><option value="manual">Manual</option></select>
       <span class="count" id="f-count"></span>
       <button type="button" class="btn-sm" id="sel-toggle" aria-pressed="false">Selecionar</button>
     </form>
@@ -1115,6 +1128,24 @@
           <p class="status-line" id="ai-status"></p>
           <label class="check-row"><input type="checkbox" id="ai-auto"><span>Conferir sozinho os resultados das apostas pendentes ao abrir o app (no máximo a cada 6 horas). Você sempre confirma antes de mudar qualquer aposta.</span></label>
           <p class="help">O print vai para o Gemini (Google) pelo seu projeto Firebase, no plano gratuito. Para funcionar, ative uma vez no console do Firebase: <b>AI Logic → Começar → Gemini Developer API</b>. Se o Google aposentar o modelo, troque o nome aqui.</p>
+        </div>
+
+        <div class="card" id="monitor-card">
+          <div class="card-head" style="margin-bottom:6px;">
+            <div class="card-title gold">Contas monitoradas</div>
+            <button type="button" class="btn-sm" id="acc-new">+ Adicionar</button>
+          </div>
+          <p class="help" style="margin:0;">Cada conta de casa que o monitor vai acompanhar. As apostas que vierem dela entram na banca escolhida.</p>
+          <div id="acc-list"></div>
+          <form class="inline-form" id="acc-form" style="display:none;" onsubmit="return false;" autocomplete="off">
+            <div class="field"><label for="acc-house">Casa</label><input type="text" id="acc-house" list="bookie-list" placeholder="Cloudbet"></div>
+            <div class="field"><label for="acc-name">Nome da conta</label><input type="text" id="acc-name" placeholder="Cloudbet principal"></div>
+            <div class="field"><label for="acc-bank">Banca</label><select id="acc-bank"></select></div>
+            <div class="field"><label for="acc-currency">Moeda da casa</label><select id="acc-currency"><option value="BRL">BRL (real)</option><option value="USDT">USDT</option><option value="USDC">USDC</option><option value="BTC">BTC</option><option value="ETH">ETH</option><option value="USD">USD</option><option value="EUR">EUR</option></select></div>
+            <div class="field"><label for="acc-collector">Coletor</label><select id="acc-collector"><option value="api">API oficial (GitHub Actions)</option><option value="robo">Robô no PC</option><option value="print">Print do bilhete</option></select></div>
+            <div class="form-actions"><button type="button" class="btn-primary" id="acc-save">Salvar conta</button><button type="button" class="btn-ghost" id="acc-cancel">Cancelar</button></div>
+          </form>
+          <p class="status-line" id="acc-status"></p>
         </div>
 
         <div class="card" id="app-card">
@@ -1387,11 +1418,19 @@ const DEFAULTS = {
   banks: { list: [{ id:'principal', name:'Principal', amount:0, units:100 }], active:'principal' },
   limits: { stopDay:0, stopWeek:0, maxStake:0 },
   houses: { txs: [] },
-  prefs: { stakeMode:'reais', aiModel:'' }
+  prefs: { stakeMode:'reais', aiModel:'' },
+  // Monitor de apostas (docs/monitor.md): contas acompanhadas e o chat do Telegram. O token do bot NUNCA fica aqui.
+  monitor: { accounts: [], chatId: '' }
 };
 // Ordem de tentativa: o Flash lê melhor; os "Lite" respondem rápido e têm cota grátis separada (reserva quando o Flash está lotado).
 const AI_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-flash-latest'];
-const CLOUD_KEY = { banks:'banks', limits:'limits', houses:'houses', prefs:'preferences' };
+const CLOUD_KEY = { banks:'banks', limits:'limits', houses:'houses', prefs:'preferences', monitor:'monitor' };
+const MONITOR_COLLECTORS = { api:'API oficial', robo:'Robô no PC', print:'Print do bilhete' };
+// Campos opcionais que os coletores acrescentam às fichas (nenhum campo antigo muda):
+// account (nome da conta), source (api|robo|print|manual), extId (ID na casa), orig (valores na moeda da casa), review ("conferir").
+const SOURCE_LABEL = { api:'API', robo:'Robô', print:'Print', manual:'Manual' };
+const sourceOf = (b) => SOURCE_LABEL[b.source] ? b.source : 'manual';
+const needsReview = (b) => b.review === 'conferir';
 function normalizeSettings(s){
   s = s || {};
   for(const k of Object.keys(DEFAULTS)) s[k] = Object.assign(clone(DEFAULTS[k]), s[k] || {});
@@ -1403,6 +1442,10 @@ function normalizeSettings(s){
   if(s.banks.active !== '__all' && !s.banks.list.some(b => b.id === s.banks.active)) s.banks.active = s.banks.list[0].id;
   if(!Array.isArray(s.houses.txs)) s.houses.txs = [];
   if(s.prefs.stakeMode !== 'unidades') s.prefs.stakeMode = 'reais';
+  if(!Array.isArray(s.monitor.accounts)) s.monitor.accounts = [];
+  s.monitor.accounts = s.monitor.accounts.filter(a => a && a.id).map(a => ({ id:String(a.id), house:String(a.house||'').trim(), name:String(a.name||'').trim(),
+    bankId:String(a.bankId||''), currency:String(a.currency||'BRL').toUpperCase(), collector: MONITOR_COLLECTORS[a.collector] ? a.collector : 'print' }));
+  s.monitor.chatId = String(s.monitor.chatId || '');
   return s;
 }
 function loadSettings(){
@@ -1814,10 +1857,10 @@ function openDay(iso){
     `<div class="day-stat ${cls(st.profit)}"><div class="l">Lucro do dia</div><div class="v">${fmtBRLs(st.profit)} <small>(${fmtU(st.profitU)})</small></div></div>`;
   $('day-list-title').textContent = `Apostas realizadas (${list.length})`;
   $('day-list').innerHTML = list.map(b => {
-    const meta = [b.bookie, b.sport].filter(Boolean).map(x => `<span class="m"> · ${esc(x)}</span>`).join('');
+    const meta = [b.bookie, b.account, b.sport].filter(Boolean).map(x => `<span class="m"> · ${esc(x)}</span>`).join('');
     const p = b.result === 'pendente' ? '<span class="muted">—</span>' : `<span class="${cls(b.profit)}">${fmtBRLs(b.profit)}</span>`;
     return `<button type="button" class="day-bet" data-day-edit="${esc(b.id)}">
-        <div class="day-bet-top"><span class="badge ${b.result}">${RESULT_LABEL[b.result] || ''}</span><span class="day-bet-ev">${esc(eventOf(b) || b.market || '—')}</span></div>
+        <div class="day-bet-top">${needsReview(b) ? '<span class="tag-review">conferir</span>' : ''}<span class="badge ${b.result}">${RESULT_LABEL[b.result] || ''}</span><span class="day-bet-ev">${esc(eventOf(b) || b.market || '—')}</span></div>
         <div class="day-bet-mk">${b.kind === 'multipla' ? '<span class="tag">MÚLT</span> ' : ''}${esc(b.market || '')}${meta}</div>
         <div class="day-bet-nums"><div class="o">Odd <b>@${fmtNum(b.odd)}</b> · Stake <b>${fmtBRL(b.stake)}</b></div><div class="p">${p}</div></div>
       </button>`;
@@ -1830,7 +1873,7 @@ $('day-close').addEventListener('click', () => $('day-dialog').close());
 $('day-dialog').addEventListener('click', (e) => { if(e.target === $('day-dialog')) $('day-dialog').close(); });
 $('day-hist').addEventListener('click', () => {
   $('day-dialog').close();
-  histDate = dayIso; histVisible = PAGE; ['f-search','f-fbookie','f-fsport','f-fresult'].forEach(id => { $(id).value = ''; });
+  histDate = dayIso; histVisible = PAGE; ['f-search','f-fbookie','f-fsport','f-fresult','f-fsource'].forEach(id => { $(id).value = ''; });
   setView('historico');
 });
 
@@ -1955,6 +1998,11 @@ function renderPainel(){
   // backup
   const lastBk = parseInt(localStorage.getItem(BACKUP_KEY) || '0', 10) || 0;
   $('backup-banner').style.display = (live().length >= 20 && Date.now() - lastBk > 7*24*60*60*1000) ? 'flex' : 'none';
+  const toReview = S.filter(needsReview).length;
+  $('review-banner').style.display = toReview ? 'flex' : 'none';
+  $('review-banner-text').textContent = toReview === 1
+    ? '1 aposta registrada pelo monitor precisa ser conferida: ele não teve certeza de qual ficha era a mesma aposta.'
+    : `${toReview} apostas registradas pelo monitor precisam ser conferidas: ele não teve certeza de qual ficha era a mesma aposta.`;
   $('backup-banner-text').textContent = lastBk ? `Último backup baixado neste aparelho: ${new Date(lastBk).toLocaleDateString('pt-BR')}. Vale baixar outro.` : 'Você ainda não baixou nenhum backup neste aparelho. Vale guardar uma cópia fora da nuvem.';
 
   // placar
@@ -2012,7 +2060,7 @@ function renderPending(S){
     <div class="pend">
       <div class="pend-top">
         <div style="min-width:0;">
-          <div class="pend-meta">${esc(dateBR(b.date))}${b.competition ? ' · ' + esc(b.competition) : ''}${b.bookie ? ' · ' + esc(b.bookie) : ''}</div>
+          <div class="pend-meta">${needsReview(b) ? '<span class="tag-review">conferir</span>' : ''}${esc(dateBR(b.date))}${b.competition ? ' · ' + esc(b.competition) : ''}${b.bookie ? ' · ' + esc(b.bookie) : ''}${b.account ? ' · ' + esc(b.account) : ''}</div>
           <div class="pend-event">${esc(eventOf(b) || '—')}</div>
           <div class="pend-market">${b.kind === 'multipla' ? '<span class="tag-active" style="margin:0 6px 0 0;">MÚLT</span>' : ''}${esc(b.market || '')}</div>
         </div>
@@ -2243,7 +2291,7 @@ function drawChart(S){
 const PAGE = 100;
 let histVisible = PAGE, histDate = '';
 $('f-fresult').innerHTML = '<option value="">Todos os resultados</option>' + RESULTS.map(([k,l]) => `<option value="${k}">${l}</option>`).join('');
-['f-search','f-fbookie','f-fsport','f-fresult'].forEach(id => $(id).addEventListener(id === 'f-search' ? 'input' : 'change', () => { histVisible = PAGE; renderHistorico(); }));
+['f-search','f-fbookie','f-fsport','f-fresult','f-fsource'].forEach(id => $(id).addEventListener(id === 'f-search' ? 'input' : 'change', () => { histVisible = PAGE; renderHistorico(); }));
 $('load-more-btn').addEventListener('click', () => { histVisible += PAGE; renderHistorico(); });
 
 function renderHistorico(){
@@ -2260,13 +2308,15 @@ function renderHistorico(){
     $$('[data-tab]', tabs).forEach(b => b.addEventListener('click', () => { histDate = b.dataset.tab; histVisible = PAGE; renderHistorico(); }));
   }
   const q = $('f-search').value.trim().toLowerCase();
-  const fb = $('f-fbookie').value, fs = $('f-fsport').value, fr = $('f-fresult').value;
+  const fb = $('f-fbookie').value, fs = $('f-fsport').value, fr = $('f-fresult').value, fo = $('f-fsource').value;
   const list = S.filter(b => {
     if(histDate && b.date !== histDate) return false;
     if(fb && b.bookie !== fb) return false;
     if(fs && b.sport !== fs) return false;
     if(fr && b.result !== fr) return false;
-    if(q){ const hay = [team1Of(b), team2Of(b), b.competition, b.market, b.tipster, b.sport, b.notes, b.bookie].join(' ').toLowerCase(); if(!hay.includes(q)) return false; }
+    if(fo === '__review' && !needsReview(b)) return false;
+    if(fo && fo !== '__review' && sourceOf(b) !== fo) return false;
+    if(q){ const hay = [team1Of(b), team2Of(b), b.competition, b.market, b.tipster, b.sport, b.notes, b.bookie, b.account].join(' ').toLowerCase(); if(!hay.includes(q)) return false; }
     return true;
   }).sort((a,b) => (b.date||'').localeCompare(a.date||'') || (b.createdAt||0) - (a.createdAt||0));
   $('f-count').textContent = `${list.length} de ${S.length}`;
@@ -2281,14 +2331,14 @@ function renderHistorico(){
     return;
   }
   ledger.innerHTML = `<div class="bet-row bet-head" aria-hidden="true"><span></span><span>Data</span><span>Evento</span><span>Mercado</span><span>Casa</span><span class="r">Stake</span><span class="r">Odd</span><span class="c">Resultado</span><span class="r">Lucro</span><span></span></div>` + list.slice(0, histVisible).map(b => {
-    const meta = [b.competition, b.sport, b.tipster].filter(Boolean).map(esc).join(' · ');
+    const meta = [b.competition, b.sport, b.tipster].filter(Boolean).map(esc).join(' · ') + (b.source === 'api' || b.source === 'robo' ? `<span class="tag-src">${SOURCE_LABEL[b.source]}</span>` : '');
     const p = b.result === 'pendente' ? '—' : fmtU(uOf(b, b.profit));
-    return `<div class="bet-row ${selMode ? 'sel-on' : ''} ${selected.has(b.id) ? 'is-sel' : ''}" data-row="${esc(b.id)}">
+    return `<div class="bet-row ${selMode ? 'sel-on' : ''} ${selected.has(b.id) ? 'is-sel' : ''} ${needsReview(b) ? 'has-review' : ''}" data-row="${esc(b.id)}">
       <div class="strip ${b.result}"></div>
       <div class="r-date">${dateBR(b.date)}</div>
       <div class="r-event"><span class="r-meta">${meta || '&nbsp;'}</span><span class="r-teams">${esc(eventOf(b) || '—')}</span></div>
-      <div class="r-market">${b.kind === 'multipla' ? '<span class="tag">MÚLT</span>' : ''}${esc(b.market || '')}${b.notes ? ` <span class="muted" style="font-weight:400;">· ${esc(b.notes)}</span>` : ''}</div>
-      <div class="r-bookie">${esc(b.bookie || '')}</div>
+      <div class="r-market">${needsReview(b) ? `<span class="tag-review" data-review="${esc(b.id)}" title="O monitor não teve certeza de qual ficha era esta aposta. Abra, confira e salve.">conferir</span>` : ''}${b.kind === 'multipla' ? '<span class="tag">MÚLT</span>' : ''}${esc(b.market || '')}${b.notes ? ` <span class="muted" style="font-weight:400;">· ${esc(b.notes)}</span>` : ''}</div>
+      <div class="r-bookie">${esc(b.bookie || '')}${b.account ? `<span class="r-acc">${esc(b.account)}</span>` : ''}</div>
       <div class="r-num r-stake">${fmtUabs(uOf(b, b.stake))}<span class="o"> @${fmtNum(b.odd)}</span></div>
       <div class="r-num r-odd">${fmtNum(b.odd)}</div>
       <select class="badge ${b.result}" data-status="${esc(b.id)}" data-cs-dots="1" aria-label="Resultado">${RESULTS.map(([k,l]) => `<option value="${k}" ${b.result === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
@@ -2297,6 +2347,7 @@ function renderHistorico(){
     </div>`;
   }).join('');
   $$('[data-edit]', ledger).forEach(btn => btn.addEventListener('click', () => editBet(btn.dataset.edit)));
+  $$('[data-review]', ledger).forEach(el => el.addEventListener('click', (e) => { if(selMode) return; e.stopPropagation(); editBet(el.dataset.review); }));
   // Excluir direto da lista: apaga para sempre, sem lixeira. Primeiro toque arma, segundo (em até 3 s) confirma.
   $$('[data-del]', ledger).forEach(btn => btn.addEventListener('click', () => {
     if(!btn.classList.contains('armed')){
@@ -2509,7 +2560,7 @@ function updateWarnings(){
 }
 
 // Competição não aparece mais na ficha, mas continua guardada quando vem do print, da linha colada ou de uma ficha antiga.
-let formComp = '';
+let formComp = '', formSource = '';
 function splitEvent(s){
   const t = String(s || '').trim().replace(/\s+/g, ' ');
   const p = t.split(/\s+(?:x|vs\.?|v\.?|×)\s+/i);
@@ -2518,7 +2569,7 @@ function splitEvent(s){
 }
 const joinEvent = (t1, t2) => [String(t1 || '').trim(), String(t2 || '').trim()].filter(Boolean).join(' x ');
 function resetForm(){
-  editingId = null; confirmArmed = false; formComp = '';
+  editingId = null; confirmArmed = false; formComp = ''; formSource = '';
   $('bet-form').reset();
   $('f-data').value = todayISO();
   $('f-bank').value = targetBankId();
@@ -2562,9 +2613,15 @@ $('bet-form').addEventListener('submit', async (e) => {
   let bet;
   if(editingId){
     const i = bets.findIndex(b => b.id === editingId);
-    if(i > -1){ bet = Object.assign({ id: editingId, createdAt: bets[i].createdAt || Date.now() }, data); bets[i] = bet; }
+    if(i > -1){
+      // mantém os campos que a ficha já tinha (extId, account, source, orig…) e só troca o que a tela edita
+      bet = Object.assign({}, bets[i], data, { id: editingId, createdAt: bets[i].createdAt || Date.now() });
+      if(bet.result !== 'cashout') delete bet.cashout;
+      delete bet.review; // salvar pela tela = conferida
+      bets[i] = bet;
+    }
   } else {
-    bet = Object.assign({ id: newId(), createdAt: Date.now() }, data);
+    bet = Object.assign({ id: newId(), createdAt: Date.now(), source: formSource || 'manual' }, data);
     bets.push(bet);
   }
   const wasEditing = !!editingId;
@@ -2589,6 +2646,7 @@ $('repeat-btn').addEventListener('click', () => {
 
 function editBet(id){
   const b = bets.find(x => x.id === id); if(!b) return;
+  if(needsReview(b)) setTimeout(() => showToast('Confira esta aposta', 'O monitor não teve certeza de qual ficha era esta aposta. Confira os dados e salve: o selo "conferir" sai.'), 50);
   editingId = id; confirmArmed = false;
   pendingDelete.delete(id);
   applyStakeMode('reais');
@@ -2684,6 +2742,7 @@ function applyQuickLine(line){
 // preenche a ficha a partir de um objeto já interpretado (linha colada ou leitura do print)
 function fillForm(o){
   if(editingId) resetForm();
+  formSource = 'print';
   confirmArmed = false;
   $('f-data').value = o.date || todayISO();
   formComp = o.comp || ''; $('f-bookie').value = o.bookie || '';
@@ -3040,6 +3099,7 @@ function renderBanca(){
   $('ai-auto').closest('.check-row').style.display = AI_CHECK_ON ? '' : 'none';
   $('ai-status').textContent = settings.prefs.aiModel ? 'Usando o modelo que você escolheu.' : 'Usando o modelo padrão (troca sozinho para outro se este sair do ar).';
   renderTrash();
+  renderAccounts();
   updateCloudUI();
 }
 
@@ -3107,6 +3167,64 @@ $('tx-save').addEventListener('click', () => {
 $('tx-toggle').addEventListener('click', () => { const l = $('tx-list'), h = l.style.display === 'none'; l.style.display = h ? 'block' : 'none'; $('tx-toggle').textContent = h ? 'Ocultar depósitos e saques ▴' : 'Ver depósitos e saques ▾'; });
 
 // ---- lixeira ----
+/* ---- contas monitoradas (settings/monitor) ---- */
+let accEditing = null;
+function renderAccounts(){
+  const list = settings.monitor.accounts;
+  $('acc-list').innerHTML = list.length ? list.map(a => `<div class="row-item">
+      <div style="min-width:0;"><div class="name">${esc(a.name || a.house)}<span class="acc-coll">${esc(MONITOR_COLLECTORS[a.collector])}</span></div>
+      <div class="meta">${esc(a.house)} · banca ${esc(bankById(a.bankId).name)} · ${esc(a.currency)}</div></div>
+      <div class="acts"><button type="button" class="btn-sm" data-acc-edit="${esc(a.id)}">Editar</button><button type="button" class="btn-sm btn-danger" data-acc-del="${esc(a.id)}">Remover</button></div>
+    </div>`).join('') : '<div class="empty" style="padding:16px 0 6px;">Nenhuma conta ainda. Adicione as casas que o monitor vai acompanhar.</div>';
+  $$('[data-acc-edit]').forEach(b => b.addEventListener('click', () => openAccForm(b.dataset.accEdit)));
+  $$('[data-acc-del]').forEach(b => b.addEventListener('click', () => {
+    const a = settings.monitor.accounts.find(x => x.id === b.dataset.accDel); if(!a) return;
+    if(!window.confirm(`Remover a conta "${a.name || a.house}"?\n\nAs apostas que já vieram dela continuam no histórico.`)) return;
+    settings.monitor.accounts = settings.monitor.accounts.filter(x => x.id !== a.id);
+    persistSetting('monitor'); renderAccounts();
+  }));
+}
+function openAccForm(id){
+  accEditing = id || null;
+  const a = id ? settings.monitor.accounts.find(x => x.id === id) : null;
+  $('acc-bank').innerHTML = banks().map(b => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('');
+  $('acc-house').value = a ? a.house : '';
+  $('acc-name').value = a ? a.name : '';
+  $('acc-bank').value = a && banks().some(b => b.id === a.bankId) ? a.bankId : targetBankId();
+  $('acc-currency').value = a ? a.currency : 'BRL';
+  $('acc-collector').value = a ? a.collector : 'robo';
+  $('acc-status').textContent = '';
+  $('acc-form').style.display = '';
+  $('acc-house').focus();
+}
+$('acc-new').addEventListener('click', () => openAccForm(null));
+$('acc-cancel').addEventListener('click', () => { $('acc-form').style.display = 'none'; accEditing = null; $('acc-status').textContent = ''; });
+$('acc-house').addEventListener('input', () => {
+  if(accEditing) return;
+  // sugestão: Cloudbet tem API oficial; as outras casas vão pelo robô
+  $('acc-collector').value = /cloudbet/i.test($('acc-house').value) ? 'api' : 'robo';
+  if(!$('acc-name').dataset.touched) $('acc-name').value = $('acc-house').value.trim() ? $('acc-house').value.trim() + ' principal' : '';
+});
+$('acc-name').addEventListener('input', () => { $('acc-name').dataset.touched = '1'; });
+$('acc-save').addEventListener('click', () => {
+  const house = $('acc-house').value.trim(), name = $('acc-name').value.trim(), st = $('acc-status');
+  if(!house || !name){ st.className = 'status-line err'; st.textContent = 'Informe a casa e um nome para a conta.'; return; }
+  const dup = settings.monitor.accounts.find(x => x.name.toLowerCase() === name.toLowerCase() && x.id !== accEditing);
+  if(dup){ st.className = 'status-line err'; st.textContent = 'Já existe uma conta com esse nome. Use outro (ex.: "' + house + ' 2").'; return; }
+  const data = { house, name, bankId: $('acc-bank').value, currency: $('acc-currency').value, collector: $('acc-collector').value };
+  if(accEditing){ Object.assign(settings.monitor.accounts.find(x => x.id === accEditing), data); }
+  else settings.monitor.accounts.push(Object.assign({ id: 'acc-' + Date.now().toString(36) }, data));
+  persistSetting('monitor');
+  $('acc-form').style.display = 'none'; delete $('acc-name').dataset.touched; accEditing = null;
+  st.className = 'status-line ok'; st.textContent = 'Conta salva.';
+  renderAccounts();
+});
+$('review-banner-btn').addEventListener('click', () => {
+  ['f-search','f-fbookie','f-fsport','f-fresult'].forEach(id => { $(id).value = ''; });
+  $('f-fsource').value = '__review'; histDate = ''; histVisible = PAGE;
+  setView('historico');
+});
+
 function renderTrash(){
   const T = bets.filter(b => b.deletedAt).sort((a,b) => b.deletedAt - a.deletedAt);
   const W = scope();

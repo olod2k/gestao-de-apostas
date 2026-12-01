@@ -26,11 +26,19 @@ Converse com ele em português (pt-BR). Ele não é programador: explique em lin
 - `result`: `pendente | win | loss | halfwin | halfloss | void | cashout`. Lucro em `calcProfit()`.
 - Unidades **não** são gravadas na ficha: `uOf()` divide o valor pelo valor da unidade **que valia quando a ficha foi registrada** (`unitValueAt(banca, createdAt)`). Cada banca guarda em `hist: [{until (ms), uv}]` os valores de unidade anteriores; ao salvar a banca com outro valor de unidade, o antigo entra no `hist` e só as fichas novas usam o novo. O saldo continua sendo `banca.amount + lucro de todas as fichas` (decisão do Lucas).
 - `tombstones/{id}` `{deletedAt}`: exclusão definitiva, para outros aparelhos apagarem também.
-- `settings/banks` `{list:[{id,name,amount,units,hist}], active}`, `settings/limits` `{stopDay, stopWeek, maxStake}` (em u, 0 = desligado), `settings/houses` `{txs:[{id,house,type:'dep'|'saq',amount,date}]}`, `settings/preferences` `{stakeMode, aiModel}`.
+- `settings/monitor` (ver "Monitor de apostas" abaixo). `settings/banks` `{list:[{id,name,amount,units,hist}], active}`, `settings/limits` `{stopDay, stopWeek, maxStake}` (em u, 0 = desligado), `settings/houses` `{txs:[{id,house,type:'dep'|'saq',amount,date}]}`, `settings/preferences` `{stakeMode, aiModel}`.
   O antigo `settings/bankroll` só é lido para migração.
 - Sincronização: completa a cada 24 h, incremental (`updatedAt > último sync`) nas outras vezes. Ver `fullSyncFromCloud` / `incrementalSyncFromCloud`.
   Depois de carregar, fica em **tempo real**: `cb.watch` (onSnapshot em `bets` com `updatedAt > início` e em `tombstones`) → `applyRemote` (ignora o eco das próprias gravações comparando `updatedAt`). Ao voltar para o app (`visibilitychange`/`focus`/`online`, no máximo a cada 30 s) roda `refreshOnReturn` (configurações + incremental) e religa a escuta se ela caiu.
 - Fichas antigas sem `bankId` pertencem à primeira banca.
+
+## Monitor de apostas (plano em `docs/monitor.md`)
+
+- **Fase 1 feita (dez/2026).** Campos **opcionais** que os coletores acrescentam às fichas (nenhum campo antigo muda): `account` (nome da conta, ex. "Stake principal"), `source` (`api|robo|print|manual`; fichas antigas sem `source` contam como `manual`), `extId` (ID na casa; ficha de coletor usa o ID `ext-<casa>-<extId>`), `orig` (`{currency, stake, payout}` na moeda da casa) e `review` (`"conferir"`).
+- O app grava `source` nas fichas novas: `print` quando veio do print ou da linha colada (`fillForm` → `formSource`), `manual` no resto. Editar pela tela **mantém** os campos do monitor (`Object.assign` sobre a ficha antiga) e **tira** o `review` (salvar = conferida).
+- Tela: selo "conferir" (`needsReview`), conta embaixo da casa, etiqueta API/Robô, filtro "Origem" no Histórico (`f-fsource`, com "Para conferir"), aviso no Painel (`review-banner`).
+- `settings/monitor` `{accounts:[{id,house,name,bankId,currency,collector:'api'|'robo'|'print'}], chatId}` — cartão "Contas monitoradas" em Banca e dados (`renderAccounts`). O token do bot nunca fica aqui.
+- Próximas fases: 2 (Cloudbet pelo Actions), 3 (Telegram), 4 (robô no PC com a Stake)… — ver o plano. **Não** aplicar a exigência do App Check no Firestore (o robô do PC deixaria de gravar); no AI Logic pode.
 
 ## Leitura do print (IA)
 
@@ -47,22 +55,22 @@ Testado em Chrome headless (modo local, Firebase bloqueado): import da planilha 
 1. Sincronização real com o Firestore (login, sync entre celular e PC).
 2. Gemini (novembro de 2026): o AI Logic **já está ativado** — chamadas reais chegam ao Gemini. `gemini-2.5-flash` não existe mais para projetos novos (404); `gemini-3.8-flash` às vezes responde 500 por alta demanda. A leitura de print real ainda não foi testada com um print de verdade.
    **Conferência de resultados** (`cb.checkResults`, `runResultCheck`): Gemini + `googleSearch` (grounding). No plano gratuito do Gemini a pesquisa Google **não está disponível** (resposta 429); exige o plano pago do projeto (Blaze), que inclui 5 mil pesquisas grátis por mês. As sugestões ficam só no aparelho (`localStorage` `apostas_ai_sug_v1`) e o Lucas confirma cada uma (ou "Confirmar N sugestões", que ignora as de certeza baixa). **Está desligada (`AI_CHECK_ON = false`)** até o projeto ter o plano pago; para ligar, trocar para `true`. Conferência automática ao abrir: no máximo a cada 6 h (`apostas_ai_auto_v1`), desligável em Banca → Leitura de print (`settings.prefs.autoCheck`).
-3. Regras de segurança do Firestore: garantir que cada usuário só lê/grava `users/{uid}/**` dele (inclui `settings/*` e `tombstones/*`).
+3. Regras de segurança do Firestore: **feito (dez/2026)**. `firestore.rules` no repositório: cada usuário logado só lê/grava `users/{uid}/**` (inclui as pastas do monitor). Testadas no simulador oficial (Rules API `:test`, 14 casos: dono acessa, outro usuário e sem login são bloqueados) e publicadas com `firebase deploy --only firestore:rules`.
 4. Hospedagem: **no ar** pelo Firebase Hosting em `https://gestaodeapostas.web.app` (e também `https://apostas-e3512.web.app`, mesmo conteúdo). Publicar com `firebase deploy --only hosting` na raiz; o `firebase.json` envia só o `index.html` para os dois endereços. Falta: deploy automático pelo GitHub Actions e testar o login no endereço novo (se reclamar de domínio, adicionar em Authentication → Settings → Domínios autorizados).
 5. App Check: **ligado no site** com reCAPTCHA Enterprise (chave do site em `APPCHECK_SITE_KEY` no `index.html`, registrada no App Check do projeto). A **exigência ainda não está aplicada** em nenhum serviço: acompanhar as métricas no console (App Check) por alguns dias e só então aplicar no AI Logic e no Firestore. Os testes locais não passam pelo App Check (domínio não autorizado na chave).
 6. Opcional: manifest/ícone para "Adicionar à tela inicial"; desativar o cadastro de novas contas (Authentication → Configurações → Ações do usuário).
 
 ## Como testar
 
-`tests/` tem testes Playwright (Python) que abrem o `index.html` com a internet bloqueada e o SheetJS servido localmente:
+`tests/` tem testes Playwright (Python) que abrem o `index.html` com a internet bloqueada e o SheetJS servido localmente. Cada um imprime `OK`/`FALHA` nas conferências e termina com `TUDO CERTO` (código de saída 0) ou a lista de falhas:
 
 ```
-cd tests && npm install xlsx@0.18.5 && pip install playwright
-python3 e2e.py        # fluxo geral (import, registro, limites, lixeira, telas)
-python3 print_ia.py   # leitura do print com o Gemini simulado
+cd tests && npm install --no-save xlsx@0.18.5 && pip install playwright
+python e2e.py        # fluxo geral (banca, import, registro, limites, lixeira, monitor fase 1, backup)
+python print_ia.py   # leitura do print com o Gemini simulado
 ```
 
-Os testes usam o Chrome do sistema (`/usr/bin/google-chrome`); ajuste o caminho se for outro.
+No PC do Lucas o Python está em `%LOCALAPPDATA%ProgramsPythonPython312python.exe` (use `PYTHONIOENCODING=utf-8`). `tests/comum.py` acha o Chrome/Edge do sistema (Windows ou Linux) ou usa a variável `CHROME`.
 
 ## Cuidados
 

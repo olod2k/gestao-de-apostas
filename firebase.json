@@ -12,13 +12,18 @@
         "**/node_modules/**",
         "tests/**",
         "CLAUDE.md",
-        "README.md"
+        "README.md",
+        "docs/**",
+        "firestore.rules"
       ],
       "headers": [
         {
           "source": "**",
           "headers": [
-            { "key": "Cache-Control", "value": "no-cache" }
+            {
+              "key": "Cache-Control",
+              "value": "no-cache"
+            }
           ]
         }
       ]
@@ -35,16 +40,24 @@
         "**/node_modules/**",
         "tests/**",
         "CLAUDE.md",
-        "README.md"
+        "README.md",
+        "docs/**",
+        "firestore.rules"
       ],
       "headers": [
         {
           "source": "**",
           "headers": [
-            { "key": "Cache-Control", "value": "no-cache" }
+            {
+              "key": "Cache-Control",
+              "value": "no-cache"
+            }
           ]
         }
       ]
     }
-  ]
+  ],
+  "firestore": {
+    "rules": "firestore.rules"
+  }
 }

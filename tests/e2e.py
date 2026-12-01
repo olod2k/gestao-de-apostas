@@ -1,10 +1,8 @@
-import asyncio, json, sys
+import asyncio, json, os, sys
 from playwright.async_api import async_playwright
-import os
-HERE = os.path.dirname(os.path.abspath(__file__))
+from comum import HERE, APP, chrome, xlsx_js, confere, falhas
 os.chdir(HERE)
-APP = 'file://' + os.path.join(os.path.dirname(HERE), 'index.html')
-XLSX_JS = open('node_modules/xlsx/dist/xlsx.full.min.js').read()
+XLSX_JS = xlsx_js()
 errs = []
 async def setup(ctx):
     async def route(r):
@@ -15,7 +13,7 @@ async def setup(ctx):
     await ctx.route('**/*', route)
 async def main():
     async with async_playwright() as p:
-        b = await p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
+        b = await p.chromium.launch(executable_path=chrome(), args=['--no-sandbox'])
         ctx = await b.new_context(viewport={'width':390,'height':844}, accept_downloads=True)
         await setup(ctx)
         pg = await ctx.new_page()
@@ -23,6 +21,10 @@ async def main():
         pg.on('pageerror', lambda e: errs.append('PAGEERROR: '+str(e)))
         await pg.goto(APP); await pg.wait_for_timeout(800)
         print('title', await pg.text_content('#view-title'), '| sync:', await pg.text_content('[data-sync-text]'))
+        # banca começa zerada, com o cartão para definir
+        confere('banca zerada mostra o cartão "Defina sua banca"', await pg.is_visible('#setup-bank'))
+        await pg.fill('#setup-amount', '2000'); await pg.fill('#setup-units', '100'); await pg.click('#setup-save'); await pg.wait_for_timeout(300)
+        confere('cartão some depois de definir a banca', not await pg.is_visible('#setup-bank'))
         # importar planilha antiga
         await pg.click('.bottomnav [data-nav=banca]')
         await pg.set_input_files('#imp-file', 'antiga.xlsx'); await pg.wait_for_timeout(400)
@@ -37,6 +39,7 @@ async def main():
         await pg.click('#imp-run'); await pg.wait_for_timeout(300)
         bets = await pg.evaluate("JSON.parse(localStorage.getItem('bets'))")
         for x in bets: print('  ', x['date'], x['team1'],'|',x['team2'],'|',x['market'][:25],x['stake'],x['odd'],x['result'],x['profit'], x.get('sport'), x.get('tipster'))
+        confere('importação criou fichas', len(bets) > 0, len(bets))
         # painel
         await pg.click('.bottomnav [data-nav=painel]')
         vals = await pg.evaluate("['bal-value','bal-units','bal-growth','st-count','st-staked','st-profit','st-profit-u','st-roi','st-winrate','st-wl'].map(i=>i+'='+document.getElementById(i).textContent)")
@@ -48,14 +51,17 @@ async def main():
         await pg.fill('#qf-input', '07/11/2026|Brasileirão|Bet365|Palmeiras|Santos|Palmeiras vence|25|1.80|pendente|Futebol|Eu')
         await pg.click('#qf-apply'); await pg.wait_for_timeout(200)
         print('qf:', await pg.text_content('#qf-status'), '| preview', await pg.text_content('#preview-value'))
+        confere('linha colada preenche o Evento', await pg.input_value('#f-event') == 'Palmeiras x Santos', await pg.input_value('#f-event'))
         await pg.click('#submit-btn'); await pg.wait_for_timeout(300)
         print('toast:', await pg.text_content('#toast-title'))
+        nova = await pg.evaluate("JSON.parse(localStorage.getItem('bets')).find(b=>b.market==='Palmeiras vence')")
+        confere('ficha da linha colada guarda competição e origem "print"', nova and nova.get('competition') == 'Brasileirão' and nova.get('source') == 'print', nova)
         # stake em unidades + limite
         await pg.click('.bottomnav [data-nav=banca]')
         await pg.fill('#lm-day','2'); await pg.fill('#lm-max','1.5'); await pg.click('#lm-save')
         await pg.click('.bottomnav [data-nav=nova]')
         await pg.click('#stake-mode [data-mode=unidades]')
-        await pg.fill('#f-team1','Corinthians'); await pg.fill('#f-team2','São Paulo'); await pg.fill('#f-market','Under 2.5'); await pg.fill('#f-odd','1.95'); await pg.fill('#f-stake','2')
+        await pg.fill('#f-event','Corinthians x São Paulo'); await pg.fill('#f-market','Under 2.5'); await pg.fill('#f-odd','1.95'); await pg.fill('#f-stake','2')
         await pg.wait_for_timeout(100)
         print('warn:', await pg.text_content('#form-warn'))
         await pg.click('#submit-btn'); await pg.wait_for_timeout(200)
@@ -64,16 +70,17 @@ async def main():
         await pg.click('#submit-btn'); await pg.wait_for_timeout(300)
         b2 = await pg.evaluate("JSON.parse(localStorage.getItem('bets')).filter(b=>b.team1==='Corinthians')[0]")
         print('unidades bet stake R$', b2['stake'], b2['result'])
+        confere('2u viram R$ 40 e o evento é separado em dois times', b2['stake'] == 40 and b2['team2'] == 'São Paulo' and b2.get('source') == 'manual', b2)
         # marcar green pelo painel
         await pg.click('.bottomnav [data-nav=painel]')
         print('pend title', await pg.text_content('#pend-title'))
         await pg.click('#pend-list [data-quick=win] >> nth=0'); await pg.wait_for_timeout(300)
-        print('pend title after', await pg.text_content('#pend-title'), '| limits', await pg.text_content('#limits-body'))
+        print('pend title after', await pg.text_content('#pend-title'))
         # histórico: editar e mandar pra lixeira
         await pg.click('.bottomnav [data-nav=historico]')
         print('count', await pg.text_content('#f-count'))
         await pg.screenshot(path='m_hist.png', full_page=True)
-        await pg.select_option('#ledger [data-status] >> nth=0', 'cashout'); await pg.wait_for_timeout(300)
+        await pg.select_option('#ledger [data-status] >> nth=0', 'cashout', force=True); await pg.wait_for_timeout(300)
         print('after cashout select view', await pg.text_content('#view-title'))
         await pg.fill('#f-cashout','30'); await pg.wait_for_timeout(100)
         print('cashout preview', await pg.text_content('#preview-value'))
@@ -90,18 +97,48 @@ async def main():
         await pg.fill('#tx-house','Bet365'); await pg.fill('#tx-amount','500'); await pg.click('#tx-save'); await pg.wait_for_timeout(200)
         print('houses', await pg.text_content('#houses-body'))
         print('trash', await pg.text_content('#trash-meta'))
-        await pg.fill('#ev-odd','2.1'); await pg.fill('#ev-prob','52')
-        await pg.fill('#sb-a','2.1'); await pg.fill('#sb-b','2.05'); await pg.fill('#sb-total','100')
-        print('ev', await pg.text_content('#ev-out')); print('sb', await pg.text_content('#sb-out'))
+        # monitor (fase 1): contas monitoradas
+        await pg.click('#acc-new'); await pg.fill('#acc-house', 'Cloudbet'); await pg.wait_for_timeout(50)
+        confere('Cloudbet sugere o coletor "API oficial"', await pg.input_value('#acc-collector') == 'api')
+        await pg.fill('#acc-name', 'Cloudbet principal'); await pg.select_option('#acc-currency', 'USDT', force=True); await pg.click('#acc-save'); await pg.wait_for_timeout(200)
+        await pg.click('#acc-new'); await pg.fill('#acc-house', 'Stake'); await pg.fill('#acc-name', 'Cloudbet principal'); await pg.click('#acc-save'); await pg.wait_for_timeout(100)
+        confere('nome de conta repetido é recusado', 'Já existe' in (await pg.text_content('#acc-status')))
+        await pg.fill('#acc-name', 'Stake principal'); await pg.click('#acc-save'); await pg.wait_for_timeout(200)
+        mon = await pg.evaluate("JSON.parse(localStorage.getItem('apostas_settings_v2')).monitor")
+        print('monitor', mon)
+        confere('settings/monitor guarda as 2 contas com banca, moeda e coletor', len(mon['accounts']) == 2 and mon['accounts'][0]['currency'] == 'USDT' and mon['accounts'][0]['collector'] == 'api' and mon['accounts'][1]['collector'] == 'robo' and mon['accounts'][0]['bankId'], mon)
+        print('contas', await pg.text_content('#acc-list'))
+        # ficha vinda de um coletor, marcada para conferir
+        await pg.evaluate("""() => { const b = JSON.parse(localStorage.getItem('bets')); const now = Date.now();
+          b.push({ id:'ext-stake-999', date:'2026-11-20', bookie:'Stake', team1:'Lakers', team2:'Celtics', teams:'Lakers x Celtics', market:'Lakers -3.5', sport:'Basquete', kind:'simples', bankId:'principal',
+            result:'pendente', stake:30, odd:1.9, profit:0, createdAt:now, updatedAt:now, account:'Stake principal', source:'robo', extId:'999', orig:{currency:'BRL', stake:30, payout:57}, review:'conferir' });
+          localStorage.setItem('bets', JSON.stringify(b)); }""")
+        await pg.goto(APP + '#painel'); await pg.reload(); await pg.wait_for_timeout(600)
+        confere('painel avisa que há ficha para conferir', await pg.is_visible('#review-banner'), await pg.text_content('#review-banner-text'))
+        await pg.click('#review-banner-btn'); await pg.wait_for_timeout(300)
+        confere('"Ver fichas" filtra o histórico só nas fichas para conferir', (await pg.text_content('#f-count')).startswith('1 de'), await pg.text_content('#f-count'))
+        row = await pg.text_content('#ledger [data-row="ext-stake-999"]')
+        confere('a linha mostra o selo "conferir" e a conta', 'conferir' in row and 'Stake principal' in row and 'Robô' in row, row)
+        await pg.click('#ledger [data-edit="ext-stake-999"]'); await pg.wait_for_timeout(200)
+        await pg.click('#submit-btn'); await pg.wait_for_timeout(300)
+        ex = await pg.evaluate("JSON.parse(localStorage.getItem('bets')).find(b=>b.id==='ext-stake-999')")
+        confere('salvar pela tela tira o selo e mantém extId, conta, origem e orig', 'review' not in ex and ex['extId'] == '999' and ex['account'] == 'Stake principal' and ex['source'] == 'robo' and ex['orig']['payout'] == 57, ex)
+        await pg.select_option('#f-fsource', '', force=True); await pg.select_option('#f-fsource', 'robo', force=True); await pg.wait_for_timeout(200)
+        confere('filtro de origem "Robô" mostra só a ficha do coletor', (await pg.text_content('#f-count')).startswith('1 de'), await pg.text_content('#f-count'))
+        await pg.select_option('#f-fsource', '', force=True)
+        await pg.click('.bottomnav [data-nav=banca]'); await pg.wait_for_timeout(200)
         await pg.screenshot(path='m_banca.png', full_page=True)
         # nova banca + todas
         await pg.click('#bank-new'); await pg.fill('#bk-name','Tipster'); await pg.fill('#bk-amount','3000'); await pg.fill('#bk-units','100'); await pg.click('#bk-save'); await pg.wait_for_timeout(200)
         print('bank opts', await pg.evaluate("[...document.querySelectorAll('#bank-select option')].map(o=>o.textContent+(o.selected?'*':''))"))
-        await pg.select_option('#bank-select','__all'); await pg.click('.bottomnav [data-nav=painel]')
+        await pg.select_option('#bank-select','__all', force=True); await pg.click('.bottomnav [data-nav=painel]')
         print('all bal', await pg.text_content('#bal-value'), await pg.text_content('#bal-initial'))
         # export / backup
-        async with pg.expect_download() as d: await pg.click('.bottomnav [data-nav=banca]') or await pg.click('#backup-btn')
-        dl = await d.value; await dl.save_as('bk.json'); print('backup bytes', len(open('bk.json').read()))
+        await pg.click('.bottomnav [data-nav=banca]')
+        async with pg.expect_download() as d: await pg.click('#backup-btn')
+        dl = await d.value; await dl.save_as('bk.json'); bk = json.load(open('bk.json', encoding='utf-8'))
+        print('backup bytes', os.path.getsize('bk.json'))
+        confere('backup leva as contas monitoradas', len(bk['settings']['monitor']['accounts']) == 2)
         async with pg.expect_download() as d: await pg.click('#export-xlsx')
         dl = await d.value; await dl.save_as('exp.xlsx'); print('xlsx ok')
         # reload persistence
@@ -121,5 +158,9 @@ async def main():
         await pg2.click('.sidebar [data-nav=analise]'); await pg2.screenshot(path='d_analise.png', full_page=True)
         await pg2.click('.sidebar [data-nav=banca]'); await pg2.screenshot(path='d_banca.png', full_page=True)
         await b.close()
-    print('ERRS:', [e for e in errs if 'net::' not in e and 'Failed to load resource' not in e])
+    erros = [e for e in errs if 'net::' not in e and 'Failed to load resource' not in e and 'Firebase' not in e and 'firebasejs' not in e]
+    print('ERRS:', erros)
+    confere('nenhum erro de JavaScript na página', not [e for e in erros if e.startswith('PAGEERROR')], erros)
+    print('\n' + ('TUDO CERTO' if not falhas else f'{len(falhas)} FALHA(S): ' + '; '.join(falhas)))
+    sys.exit(1 if falhas else 0)
 asyncio.run(main())

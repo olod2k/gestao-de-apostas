@@ -1,0 +1,202 @@
+# Plano: Monitor de apostas (Gestão de Apostas)
+
+Dec 1, 2026 · @lucas
+
+## Objetivo e regra de custo zero
+
+O monitor registra sozinho, no Gestão de Apostas, cada aposta feita em qualquer casa e conta, acompanha o resultado e avisa no Telegram. Custo mensal: zero.
+
+Regras que valem para todas as fases:
+
+- **Firebase continua no plano Spark.** Nada de Cloud Functions, que só existem no plano Blaze, e nada de Cloud Storage para imagens. No Spark, se uma cota estoura, o Firebase desliga aquele produto em vez de cobrar.
+- **Toda automação roda em lugar gratuito:** GitHub Actions do repositório (que é público, onde os runners padrão não cobram minutos) ou o próprio PC do Lucas, pelo robô agendado.
+- **Nenhum serviço que peça cartão.** IA, bot e APIs entram só nas faixas gratuitas.
+- **Nenhum coletor aposta.** Todos só leem histórico e saldo. A única exceção é o módulo opcional de apostas automáticas, só na Cloudbet e pela API oficial. O robô do PC usa a sessão salva de cada casa e só usa a senha para entrar de novo quando a sessão cai.
+
+## Arquitetura
+
+Três coletores gratuitos gravam no mesmo Firestore, e tudo o que o monitor mostra sai de lá. O monitor não depende de nenhuma ferramenta de fora: não há servidor pago, Cloud Functions nem bot de terceiros. As casas sem API são lidas por um robô agendado no próprio PC.
+
+&#91;embedded content: fluxo do monitor · 4 fontes, 4 coletores, 1 banco\]
+
+O app já escuta o Firestore em tempo real, então a ficha gravada por qualquer coletor aparece sozinha. Os alertas saem de um job do Actions que lê o Firestore e manda para o Telegram.
+
+## Modelo de dados no Firestore
+
+Nenhum campo atual de `users/{uid}/bets/{id}` muda: o monitor só acrescenta campos opcionais, então as fichas que já estão lá continuam valendo sem migração. Datas, `createdAt` e `updatedAt` seguem o padrão do app (`YYYY-MM-DD` e milissegundos).
+
+| Campo novo na ficha | Exemplo | Para quê |
+| --- | --- | --- |
+| `account` | "Stake principal" | separar contas da mesma casa |
+| `source` | `api`, `robo`, `print`, `manual` | de onde a ficha veio |
+| `extId` | "123456" | ID da aposta na casa; chave contra duplicata |
+| `orig` | `{currency: "USDT", stake: 9.8, payout: 18.1}` | valores na moeda da casa, só para conferência |
+| `review` | "conferir" | ficha que o coletor não conseguiu casar sozinho |
+
+Documentos novos, todos dentro de `users/{uid}/` (as regras de segurança cobrem tudo de uma vez):
+
+- `settings/monitor`: contas monitoradas (`{id, house, name, bankId, currency, collector}`) e o `chatId` do Telegram. O token do bot não fica aqui.
+- `monitor/state`: o que cada coletor já viu (ID e status das apostas pendentes e dos últimos 7 dias), para gravar só o que mudou.
+- `balances/{accountId}`: último saldo lido na casa (`{amount, currency, at, source}`).
+
+Regras de gravação:
+
+- **ID fixo por aposta:** ficha criada por coletor usa o ID `ext-<casa>-<extId>` (ex.: `ext-cloudbet-123456`). A mesma aposta gravada duas vezes sobrescreve a si mesma, sem leitura antes.
+- **Casar com ficha existente:** antes de criar, o coletor procura ficha sem `extId` da mesma casa, com data a até 1 dia, odd parecida e mesmo evento (vinda do print ou feita à mão). Uma só candidata: preenche `extId` nela. Mais de uma: grava com `review: "conferir"` e o app mostra um aviso.
+- **Stake em R$ pela unidade:** `stake` continua em R$. Nas casas cripto (Cloudbet, Duel, Weiss), o coletor converte o valor, divide pela unidade da banca naquela data (`unitValueAt`) e arredonda para o múltiplo de 0,25 u mais próximo. O valor exato da casa fica em `orig`.
+- **Banca:** cada conta em `settings/monitor` aponta para um `bankId`; ficha de coletor sempre leva o `bankId` da conta.
+
+## Coletores por casa
+
+Cada casa a que você der acesso vira uma conta em `settings/monitor`, com o seu coletor. A regra é a mesma para todas: API oficial, se a casa tiver; senão, o robô agendado no PC. Todos os coletores gravam no formato da seção anterior.
+
+| Casa | Coletor | Roda onde e quando | Pega apostas feitas no celular? |
+| --- | --- | --- | --- |
+| Cloudbet | API oficial | GitHub Actions, a cada 15 min, 24 h por dia | Sim |
+| Stake, Duel, Weiss | Robô agendado | PC, ao ligar e a cada 30 min enquanto ligado | Sim, na próxima verificação com o PC ligado |
+| Qualquer casa nova | API, se houver; senão, robô | Actions ou PC | Sim |
+| Casa ainda sem coletor | Print do bilhete + IA | App (celular ou PC) | Sim |
+
+### Cloudbet: API oficial pelo GitHub Actions
+
+- A chave de Trading da Cloudbet dá acesso ao status e ao histórico das apostas. Ela só sai para conta com depósito (o equivalente a 10 EUR), o que quem já aposta lá cumpre. [Fonte](https://sportsapis.dev/apis/cloudbet)
+- Workflow agendado `.github/workflows/monitor.yml` roda `monitor/cloudbet.mjs` (Node) a cada 15 min: busca o histórico recente e o saldo, compara com `monitor/state` e grava só o que mudou.
+- Segredos do repositório: `CLOUDBET_API_KEY`, `FIREBASE_SERVICE_ACCOUNT` (JSON da conta de serviço) e `FIREBASE_UID`.
+- Primeiro teste: os servidores do GitHub ficam fora do Brasil e a Cloudbet pode recusar essas chamadas. Se recusar, o mesmo código roda no robô do PC (abaixo), saindo da internet de casa.
+
+### Stake, Duel e Weiss: robô agendado no PC
+
+- Programa em Node com Playwright, na pasta `robo/` do repositório. Um instalador cria a tarefa no Agendador de Tarefas do Windows: roda quando o PC liga e a cada 30 min enquanto ele estiver ligado. O Lucas não precisa abrir o Chrome nem os sites.
+- Usa um navegador próprio, invisível e separado do Chrome do Lucas, com as sessões das casas salvas no PC. Entra em uma casa por vez, abre o histórico e o saldo e lê as respostas que o site recebe (na Stake, as do endpoint GraphQL `/_api/graphql`). Grava no Firestore só o que mudou.
+- Nada se perde com o PC desligado: o histórico traz tudo, então uma aposta feita no celular entra na próxima verificação, já com o resultado se tiver liquidado.
+- O acesso sai da internet de casa, com IP brasileiro. Por isso a Stake e as casas sem API ficam no robô, e não no Actions.
+- **Modo configuração:** abre uma janela visível para o Lucas entrar na casa uma vez (a sessão fica salva). Na mesma janela, grava as respostas da casa num arquivo, que vai para o Claude Code escrever o leitor de uma casa nova. O Lucas não edita código.
+- **Sessão caída ou código pedido:** se a senha da casa estiver salva, o robô tenta entrar de novo sozinho. Se a casa pedir código ou captcha, ele marca isso no Firestore e o job de alertas avisa no Telegram.
+- Login no Firebase pela API REST, com o e-mail e a senha do app. A cada verificação, o robô grava a hora em `monitor/state`, para o alerta de robô parado.
+
+### Print do bilhete: o que já existe, mais o menu Compartilhar
+
+- A leitura por IA já está no app (Firebase AI Logic com o Gemini no plano gratuito).
+- Novo: `share_target` no `manifest.webmanifest` e o tratamento no `sw.js`. No Android, o app aparece no menu Compartilhar e abre a tela Nova já com o print. A imagem não é salva em lugar nenhum.
+
+### Casa nova: como dar acesso
+
+Todo coletor segue o mesmo contrato: recebe os dados da casa e devolve apostas no formato padrão (`extId`, data, evento, mercado, odd, stake e retorno na moeda da casa, status) mais o saldo. Por isso, adicionar uma casa é só escrever o leitor dela.
+
+1. No app, em Banca e dados → Contas monitoradas → Adicionar: casa, nome da conta, banca e moeda.
+2. Se a casa tem API oficial de apostas: gerar a chave na casa e salvar como segredo no GitHub (`<CASA>_API_KEY`). O Claude Code escreve o coletor no mesmo padrão do da Cloudbet.
+3. Se não tem: rodar o robô em modo configuração para essa casa, entrar uma vez, abrir o histórico e fazer uma aposta. O arquivo vai para o Claude Code, que escreve o leitor e acrescenta a casa à lista do robô.
+4. Até o coletor ficar pronto, as apostas dessa casa entram pelo print.
+
+**Importa o passado:** na primeira verificação de cada casa, o coletor lê todo o histórico que a casa mostrar e cria as fichas que faltam no app. O casamento evita duplicar o que já foi registrado à mão; fichas em dúvida ficam com o selo "conferir". Assim, casas que ainda não estão no histórico entram completas de uma vez.
+
+## O que o monitor faz
+
+Com as apostas chegando sozinhas, o monitor faz três coisas:
+
+1. **Liquida sozinho.** Quando a casa liquida, o coletor troca `result` (win, loss, void, cashout e, quando a casa informa, halfwin/halfloss) e recalcula `profit` com a mesma regra do app (`calcProfit`). Isso cobre, de graça, o que a conferência por IA (`AI_CHECK_ON`) não faz no plano gratuito.
+2. **Confere o saldo de cada conta.** A cada leitura de saldo, a variação real (na moeda da casa) é comparada com a variação explicada pelas apostas liquidadas no período (`orig.stake` e `orig.payout`). Se sobrar diferença acima de meia unidade, sai um alerta de depósito, saque ou aposta sem ficha. Funciona igual em reais e em cripto, sem cotação.
+3. **Avisa no Telegram.** Bot próprio criado no @BotFather, só para mandar os avisos. Um job no mesmo workflow manda: aposta nova registrada pelo coletor, green ou red, ficha para conferir, diferença de saldo, sessão caída, robô parado há mais de 36 h e um resumo diário às 23h. Os limites que o app já tem (`settings/limits`: stopDay, stopWeek, maxStake) valem aqui também: aposta registrada pelo coletor que passa de um limite gera aviso.
+
+## Segurança
+
+O repositório é público: qualquer um pode ver o código, mas os segredos e os dados ficam fora dele.
+
+- **Segredos só em GitHub Secrets:** `CLOUDBET_API_KEY`, `FIREBASE_SERVICE_ACCOUNT`, `FIREBASE_UID`, `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`. Nunca no código, no `index.html` ou em `settings/`.
+- **Logs do Actions também são públicos.** Os scripts não imprimem valores, eventos, saldos nem IDs, só contagens ("2 novas, 1 liquidada").
+- **O workflow dispara só por agenda ou à mão** (`schedule` e `workflow_dispatch`), nunca por pull request. Assim, um fork não chega aos segredos.
+- **A conta de serviço do Firebase dá acesso total ao projeto.** Criar uma só para o monitor, guardar o JSON só no GitHub Secrets e apagar a cópia baixada. Se vazar, revogar a chave no console e gerar outra.
+- **Regras do Firestore primeiro** (pendência 3 do CLAUDE.md): cada usuário só lê e grava `users/{uid}/**`. A conta de serviço passa por cima das regras; o robô, não.
+- **App Check:** se a exigência for aplicada no Firestore, o robô para de gravar. A exigência fica só no AI Logic.
+- **A chave de Trading da Cloudbet também permite apostar.** O coletor usa só os endpoints de leitura (histórico, status e saldo). Só o módulo opcional de apostas automáticas usa o de apostar.
+- **Sessões e senhas das casas ficam só no PC.** As sessões ficam na pasta de perfil do robô; as senhas, se o Lucas quiser salvar, no Gerenciador de Credenciais do Windows. Nada disso vai para o repositório, o Firestore ou o GitHub.
+
+## Orçamento das cotas gratuitas
+
+O monitor usa cerca de 1% das cotas diárias do Firestore. O que mais lê continua sendo a sincronização completa do próprio app, que relê o histórico inteiro (cerca de 2,6 mil fichas) uma vez por dia em cada aparelho.
+
+| Serviço | Cota gratuita | Uso estimado do monitor |
+| --- | --- | --- |
+| GitHub Actions | Sem cobrança de minutos em repositório público, nos runners padrão ([GitHub](https://docs.github.com/en/actions/reference/usage-limits-billing-and-administration)) | 96 execuções por dia (a cada 15 min), cerca de 1 min cada |
+| Firestore, leituras | 50 mil por dia ([Firebase](https://firebase.google.com/pricing)) | até 500 por dia (estado, casamento, alertas) |
+| Firestore, gravações | 20 mil por dia ([Firebase](https://firebase.google.com/pricing)) | até 200 por dia (só o que muda) |
+| Firestore, armazenamento | 1 GiB ([Firebase](https://firebase.google.com/pricing)) | alguns KB a mais |
+| Gemini pelo AI Logic | faixa gratuita, com limite de chamadas | igual a hoje: uma chamada por print |
+| API da Cloudbet | sem plano pago ([sportsapis.dev](https://sportsapis.dev/apis/cloudbet)) | 96 consultas por dia |
+| Telegram Bot API | gratuita | algumas mensagens por dia |
+| Robô no PC (Node e Playwright) | software livre, roda no próprio PC | só a energia do PC, que já fica ligado |
+
+No plano Spark, cota estourada desliga o produto até o período virar, em vez de gerar cobrança ([Firebase](https://firebase.google.com/docs/projects/billing/firebase-pricing-plans)).
+
+## Fases de implementação
+
+Sete fases e uma reserva, cada uma útil sozinha, indo da mais segura à mais trabalhosa. Uma fase por conversa no Claude Code.
+
+1. **Base.** Regras do Firestore cobrindo `users/{uid}/**`. O app passa a ler os campos novos (conta na ficha, filtro por `source`, selo "conferir"). Tela "Contas monitoradas" em Banca e dados, para adicionar qualquer casa, gravando `settings/monitor`.
+   - Pronto quando: uma ficha com `extId` e `review` aparece com o selo, e o simulador de regras nega leitura a outro usuário.
+2. **Cloudbet pelo Actions.** `monitor/cloudbet.mjs`, o workflow a cada 15 min, o casamento com fichas existentes e a conversão para unidades. O contrato comum dos coletores nasce aqui, para as próximas casas reaproveitarem.
+   - Pronto quando: uma aposta nova na Cloudbet aparece no app em até 15 min, sem duplicar ficha feita à mão ou pelo print, e vira green ou red sozinha.
+3. **Alertas no Telegram.** Job de alertas no workflow, resumo das 23h, aviso de limite e aviso de robô parado.
+   - Pronto quando: o green ou red da fase 2 chega no Telegram, e o log do Actions não mostra nenhum valor.
+4. **Robô no PC com a Stake.** Pasta `robo/` (Node e Playwright), instalador que cria a tarefa no Agendador (ao ligar o PC e a cada 30 min), modo configuração e leitor da Stake.
+   - Pronto quando: com o PC ligado e sem abrir nada, uma aposta feita no celular na Stake aparece no app em até 30 min.
+5. **Duel, Weiss e as próximas casas.** O Lucas usa o modo configuração em cada casa, e o Claude Code escreve o leitor. O mesmo caminho vale para qualquer casa adicionada depois.
+   - Pronto quando: o teste da fase 4 passa em cada casa nova.
+6. **Conciliação de saldo.** Comparação da variação de saldo por conta, com alerta.
+   - Pronto quando: um depósito não registrado gera alerta.
+7. **Menu Compartilhar.** `share_target` no manifest e no `sw.js`.
+   - Pronto quando: compartilhar um print no Android abre a tela Nova já lendo o bilhete.
+8. **Reserva: acordar o PC da suspensão.** Só se a verificação ao ligar não bastar. Tarefa extra no Agendador com "Executar estando o usuário conectado ou não" e "Acordar o computador para executar esta tarefa", em horários fixos (por exemplo, 12h e 18h), e o PC volta a suspender ao terminar. Se o login do Windows for por PIN, o Agendador pede a senha da conta Microsoft.
+   - Pronto quando: com o PC em suspensão, a verificação das 12h roda e o PC volta a dormir.
+
+### Como levar ao Claude Code
+
+Exporte este doc em Markdown e salve como `docs/monitor.md` no repositório (ou cole o texto na primeira mensagem). Depois, para cada fase:
+
+```
+Leia docs/monitor.md e o CLAUDE.md. Implemente só a fase N do plano.
+Regras: custo zero (Firebase Spark, sem Cloud Functions, sem Cloud Storage), nenhum campo atual do Firestore muda, segredos só em GitHub Secrets, logs do Actions sem valores.
+Antes de programar, me explique em linguagem simples o que eu preciso fazer fora do código (chaves, segredos, cliques no console) e espere eu confirmar.
+No fim, rode os testes de tests/, atualize o CLAUDE.md e me diga como testar no celular e no PC.
+```
+
+## Módulo opcional: apostas automáticas na Cloudbet
+
+Quando um tipster liberado manda uma tip, o PC copia a aposta na Cloudbet em segundos, pela API oficial, se a odd e o saldo permitirem. Fica só na Cloudbet porque a API dela foi feita para apostar por programa; nas outras casas, robô apostando viola os termos. Vem depois das fases 1 a 4.
+
+Como funciona, a cada mensagem:
+
+1. **Ouve o Telegram:** um programa no PC, ligado à conta do Lucas no Telegram (Telethon ou GramJS, com `api_id` gratuito de my.telegram.org), recebe as mensagens dos grupos dos tipsters. Roda junto com o robô, enquanto o PC estiver ligado.
+2. **Filtra:** só segue tipsters da lista de liberados, em `settings/autobet`.
+3. **Entende a tip:** o Gemini (faixa gratuita) lê o texto e o print e devolve evento, mercado, odd, stake em unidades e um grau de certeza. Qualquer dúvida faz o módulo pular a tip.
+4. **Acha o mercado:** procura o evento e o mercado no Feed da Cloudbet. Se não achar exatamente o mesmo mercado, pula.
+5. **Confere antes de apostar:** saldo suficiente; odd atual pelo menos igual à do tipster menos a tolerância (ex.: 0,05); limites do app (`settings/limits`: stopDay, stopWeek, maxStake) e o teto diário do módulo; a mesma mensagem ainda não apostada.
+6. **Aposta:** stake = unidades × valor da unidade, convertido para a moeda da conta, com o preço mínimo travado na própria chamada. Se a odd mudar na hora, a Cloudbet recusa e nada é apostado.
+7. **Registra e avisa:** cria a ficha no app (`source: "api"`, com `extId`) e manda no Telegram o que apostou, ou por que pulou.
+
+Regras do módulo:
+
+- **Começa em modo simulação:** faz tudo, menos a aposta, e avisa "apostaria X". Só vira valendo quando o Lucas ligar, depois de conferir as simulações por uns dias.
+- **Comandos no bot do Lucas:** /pausar para tudo na hora, /retomar, /status.
+- **Tetos próprios:** stake máxima por aposta e total por dia, além dos limites do app.
+- **Tip que chega com o PC desligado é perdida.** Ao ligar, o módulo não aposta em tip antiga.
+- **Custo:** zero. Telegram, Gemini na faixa gratuita, API da Cloudbet e o PC.
+
+Pronto quando: em simulação, 20 tips seguidas saem com o mercado e a odd certos; valendo, uma tip vira aposta na Cloudbet e ficha no app em menos de 1 minuto, e /pausar impede a próxima.
+
+## Riscos e plano B
+
+Nenhum risco abaixo gera custo; o pior caso é uma fonte parar de chegar até o leitor ser ajustado, e o print cobre o intervalo.
+
+| Risco | Como aparece | Plano B |
+| --- | --- | --- |
+| A Cloudbet recusa chamadas vindas do GitHub | erro no primeiro teste da fase 2 | rodar o coletor da Cloudbet no robô do PC |
+| O GitHub desliga o agendamento após 60 dias sem atividade em repositório público ([GitHub](https://docs.github.com/en/enterprise-server@3.12/actions/administering-github-actions/usage-limits-billing-and-administration)) | o resumo das 23h para de chegar | reativar o workflow na aba Actions; um passo mensal no próprio workflow mantém o repositório ativo |
+| A casa muda o site e o leitor quebra | as apostas da casa param de chegar e a conciliação acusa diferença | nova captura no modo configuração, e o Claude Code atualiza o leitor; enquanto isso, print |
+| A sessão cai ou a casa pede código ou captcha | aviso de sessão caída no Telegram | entrar uma vez pelo modo configuração |
+| O robô para (PC não ligou, tarefa desativada, senha do Windows mudou) | aviso de robô parado há mais de 36 h | conferir a tarefa no Agendador; ligar a reserva da fase 8 |
+| O casamento liga a ficha errada | odd ou stake diferente na ficha | só casa sozinho quando há uma candidata; senão, selo "conferir" |
+| Termos de uso das casas sobre automação | aviso ou limitação na conta | o robô só lê histórico e saldo, nunca aposta, verifica no máximo a cada 30 min, uma casa por vez, da internet de casa |
+| A faixa gratuita do Gemini muda | a leitura de print falha | o app já tenta os modelos reservas (`AI_MODELS`), e colar a linha de outra IA continua funcionando |
+
+**Em aberto:** qual endereço da Stake é usado (stake.com ou stake.bet.br) e os endereços exatos da Duel e da Weiss, para o robô acessar só esses sites.

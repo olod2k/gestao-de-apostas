@@ -1,0 +1,282 @@
+// Contrato comum dos coletores do monitor (docs/monitor.md).
+//
+// Cada coletor (Cloudbet pela API, robô do PC nas próximas fases…) lê a casa e entrega as apostas assim:
+//   { extId, placedAt, event, market, sport, odd, currency, stake, payout, status, review? }
+//   - extId: ID da aposta na casa
+//   - placedAt: hora em que a aposta foi feita (ms)
+//   - stake e payout: na moeda da casa; payout = retorno total (0 enquanto pendente)
+//   - status: resultado no formato do app (pendente | win | loss | halfwin | halfloss | void | cashout)
+//   - review: true quando o leitor já sabe que a ficha precisa ser conferida
+// e, se puder, o saldo: { amount, currency }.
+//
+// runCollector() faz o resto, igual para todas as casas: converte para R$ pela cotação da hora da aposta
+// (sem arredondar), casa com fichas feitas à mão ou pelo print, grava só o que mudou e guarda o que já viu
+// em users/{uid}/monitor/state.
+
+export const FINAL = new Set(['win', 'loss', 'halfwin', 'halfloss', 'void', 'cashout']);
+export const round2 = (v) => Math.round(v * 100) / 100;
+
+// Mesma regra do app (calcProfit no index.html).
+export function calcProfit(stake, odd, result, cashout) {
+  stake = Number(stake) || 0; odd = Number(odd) || 0;
+  switch (result) {
+    case 'win': return round2(stake * (odd - 1));
+    case 'loss': return -round2(stake);
+    case 'halfwin': return round2(stake / 2 * (odd - 1));
+    case 'halfloss': return -round2(stake / 2);
+    case 'cashout': return round2((Number(cashout) || 0) - stake);
+    default: return 0;
+  }
+}
+
+// Data YYYY-MM-DD no fuso do Lucas (o app grava a data local do aparelho; o Actions roda em UTC).
+const TZ = 'America/Sao_Paulo';
+const dateFmt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
+export const localDate = (ms) => dateFmt.format(new Date(ms));
+export function shiftDate(iso, days) {
+  const d = new Date(iso + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+const dayDiff = (a, b) => Math.round((Date.parse(a + 'T12:00:00Z') - Date.parse(b + 'T12:00:00Z')) / 864e5);
+
+// Igual ao splitEvent do app: "A x B", "A vs B", "A v B" → team1/team2/teams.
+export function splitEvent(s) {
+  const t = String(s || '').trim().replace(/\s+/g, ' ');
+  const p = t.split(/\s+(?:x|vs\.?|v\.?|×)\s+/i);
+  if (p.length === 2 && p[0].trim() && p[1].trim()) return { team1: p[0].trim(), team2: p[1].trim(), teams: p[0].trim() + ' x ' + p[1].trim() };
+  return { team1: t, team2: '', teams: t };
+}
+
+/* ------------------------------------------------------------------
+   Cotação em R$ na hora da aposta: preços públicos da Binance (sem chave,
+   sem custo), vela de 1 minuto. Par direto com BRL; se não houver, via USDT.
+   ------------------------------------------------------------------ */
+const BINANCE = 'https://data-api.binance.vision/api/v3/klines';
+const NEAR = 60 * 60 * 1000; // vela a mais de 1 h da aposta não serve (par sem negociação naquela hora)
+
+// Falha passageira (rede, limite de chamadas): a aposta fica para a próxima execução.
+export class TransientError extends Error {}
+
+export function makeRates(fetchFn = globalThis.fetch) {
+  const cache = new Map();
+  async function candle(symbol, t) {
+    const minute = Math.floor(t / 60000) * 60000;
+    const key = symbol + '@' + minute;
+    if (cache.has(key)) return cache.get(key);
+    let res;
+    try {
+      res = await fetchFn(`${BINANCE}?symbol=${symbol}&interval=1m&startTime=${minute}&limit=1`, { signal: AbortSignal.timeout(15000) });
+    } catch (e) {
+      throw new TransientError('cotação sem resposta');
+    }
+    let price = null;
+    if (res.status === 400) price = null; // par não existe
+    else if (!res.ok) throw new TransientError('cotação HTTP ' + res.status);
+    else {
+      const rows = await res.json();
+      const r = Array.isArray(rows) ? rows[0] : null;
+      if (r && Math.abs(Number(r[0]) - minute) <= NEAR) price = Number(r[4]) || null; // fechamento do minuto da aposta
+    }
+    cache.set(key, price);
+    return price;
+  }
+  // Devolve quantos R$ vale 1 unidade da moeda no minuto t, ou null se não houver cotação.
+  return async function rate(currency, t) {
+    let c = String(currency || '').toUpperCase().replace(/^BONUS_/, '');
+    if (c === 'BRL') return 1;
+    if (c === 'USD') c = 'USDT'; // conta em dólar: USDT como dólar
+    if (!/^[A-Z0-9]{2,10}$/.test(c)) return null;
+    const direct = await candle(c + 'BRL', t);
+    if (direct) return direct;
+    if (c === 'USDT') return null;
+    const inUsdt = await candle(c + 'USDT', t);
+    if (!inUsdt) return null;
+    const usdt = await candle('USDTBRL', t);
+    return usdt ? inUsdt * usdt : null;
+  };
+}
+
+/* ------------------------------------------------------------------
+   Casamento com ficha existente (feita à mão ou pelo print):
+   mesma casa, data a até 1 dia, odd parecida e mesmo evento.
+   ------------------------------------------------------------------ */
+export const normText = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const houseKey = (s) => normText(s).replace(/ /g, '');
+export function sameHouse(a, b) {
+  const x = houseKey(a), y = houseKey(b);
+  return !!x && !!y && (x === y || x.includes(y) || y.includes(x));
+}
+export const slug = (s) => houseKey(s) || 'casa';
+
+const STOP = new Set(['club', 'clube', 'the', 'and', 'esporte', 'sport', 'sports', 'futebol', 'football', 'calcio']);
+const tokens = (s) => normText(s).split(' ').filter((w) => w.length >= 3 && !STOP.has(w));
+// "man" casa com "manchester", "utd" não casa com "united" (por isso basta metade das palavras).
+const sameWord = (a, b) => a === b || a.startsWith(b) || b.startsWith(a);
+function overlap(a, b) {
+  const A = tokens(a), B = tokens(b);
+  if (!A.length || !B.length) return 0;
+  return A.filter((x) => B.some((y) => sameWord(x, y))).length / Math.min(A.length, B.length);
+}
+export function sameEvent(ficha, ev) {
+  const f1 = ficha.team1 || ficha.teams || '', f2 = ficha.team2 || '';
+  if (f2 && ev.team2) {
+    const direct = Math.min(overlap(f1, ev.team1), overlap(f2, ev.team2));
+    const swapped = Math.min(overlap(f1, ev.team2), overlap(f2, ev.team1));
+    return Math.max(direct, swapped) >= 0.5;
+  }
+  return overlap(f1 + ' ' + f2, ev.team1 + ' ' + ev.team2) >= 0.6;
+}
+export const oddClose = (a, b) => Number(a) > 0 && Number(b) > 0 && Math.abs(Number(a) - Number(b)) / Number(b) <= 0.05;
+
+/* ------------------------------------------------------------------
+   Execução comum a todos os coletores
+   ------------------------------------------------------------------ */
+// O estado guarda, por aposta da casa, o último status visto e (se não for o ID fixo) qual ficha é ela:
+//   "win" ou "win|<id da ficha>"; "<status>|-" = ficha apagada pelo Lucas, não mexer mais.
+const enc = (status, id) => (id ? status + '|' + id : status);
+const dec = (v) => { const [s, id] = String(v || '').split('|'); return { s, id: id || '' }; };
+
+export async function runCollector({ key, account, bets, balance, store, rate, state, source = 'api', now = Date.now() }) {
+  const n = { novas: 0, casadas: 0, conferir: 0, atualizadas: 0, adiadas: 0, ignoradas: 0, saldo: false };
+  state = state || await store.state();
+  const seen = Object.assign({}, (state[key] && state[key].seen) || {});
+  const fixedId = (extId) => `ext-${slug(account.house)}-${String(extId).replace(/\//g, '_')}`;
+  const rateOrNull = async (b) => {
+    try { return { r: await rate(b.currency, b.placedAt) }; }
+    catch (e) { if (e instanceof TransientError) return null; throw e; }
+  };
+
+  // Só o que é novo ou mudou de status desde a última execução.
+  const changed = bets.filter((b) => !seen[b.extId] || dec(seen[b.extId]).s !== b.status);
+  const updates = []; // { b, id, doc? }
+  let fresh = [];
+  for (const b of changed) {
+    if (seen[b.extId]) {
+      const { id } = dec(seen[b.extId]);
+      if (id === '-') { seen[b.extId] = enc(b.status, '-'); continue; }
+      updates.push({ b, id: id || fixedId(b.extId) });
+    } else fresh.push(b);
+  }
+
+  // Aposta que o estado não conhece, mas cuja ficha já existe (estado perdido): pelo ID fixo ou pelo extId.
+  if (fresh.length) {
+    const byId = await store.getBets(fresh.map((b) => fixedId(b.extId)));
+    const rest = fresh.filter((b) => !byId.has(fixedId(b.extId)));
+    const byExt = new Map();
+    if (rest.length) (await store.findByExtIds(rest.map((b) => b.extId))).filter((d) => sameHouse(d.bookie, account.house)).forEach((d) => byExt.set(d.extId, d));
+    fresh = fresh.filter((b) => {
+      const d = byId.get(fixedId(b.extId)) || byExt.get(b.extId);
+      if (d) { updates.push({ b, id: d.id, doc: d }); return false; }
+      return true;
+    });
+  }
+  // Ficha que o Lucas apagou de vez (tombstone) não volta.
+  if (fresh.length) {
+    const dead = await store.tombstoned(fresh.map((b) => fixedId(b.extId)));
+    fresh = fresh.filter((b) => {
+      if (!dead.has(fixedId(b.extId))) return true;
+      seen[b.extId] = enc(b.status, '-'); n.ignoradas++;
+      return false;
+    });
+  }
+
+  // Mudança de status (liquidação) em ficha que já existe.
+  const toRead = updates.filter((u) => !u.doc).map((u) => u.id);
+  const docs = toRead.length ? await store.getBets(toRead) : new Map();
+  for (const u of updates) {
+    const { b, id } = u, d = u.doc || docs.get(id);
+    const idInState = id === fixedId(b.extId) ? '' : id;
+    if (!d) { seen[b.extId] = enc(b.status, '-'); n.ignoradas++; continue; } // apagada pelo Lucas
+    // Casa ainda pendente, mas o Lucas já deu o resultado: não volta para pendente.
+    if (d.result === b.status || (b.status === 'pendente' && FINAL.has(d.result))) { seen[b.extId] = enc(b.status, idInState); continue; }
+    let r = d.orig && Number(d.orig.rate) > 0 ? Number(d.orig.rate) : null;
+    if (!r && b.status === 'cashout') {
+      const got = await rateOrNull(b);
+      if (!got) { n.adiadas++; continue; }
+      r = got.r;
+    }
+    const cashout = b.status === 'cashout' && r ? b.payout * r : undefined;
+    const fields = {
+      result: b.status,
+      profit: calcProfit(d.stake, d.odd, b.status, cashout),
+      orig: Object.assign({ currency: b.currency, stake: b.stake, rate: r }, d.orig || {}, { payout: b.payout }),
+      updatedAt: now,
+    };
+    const remove = [];
+    if (cashout !== undefined) fields.cashout = cashout;
+    else if (d.cashout !== undefined) remove.push('cashout');
+    if (b.status === 'cashout' && cashout === undefined) fields.review = 'conferir';
+    store.update(id, fields, remove);
+    seen[b.extId] = enc(b.status, idInState);
+    n.atualizadas++;
+  }
+
+  // Apostas novas: casa com ficha existente ou cria a ficha do coletor.
+  if (fresh.length) {
+    fresh.sort((a, b) => a.placedAt - b.placedAt);
+    const dates = fresh.map((b) => localDate(b.placedAt)).sort();
+    const pool = (await store.betsBetweenDates(shiftDate(dates[0], -1), shiftDate(dates[dates.length - 1], 1)))
+      .filter((d) => !d.extId && !d.deletedAt && !String(d.id).startsWith('ext-') && sameHouse(d.bookie, account.house));
+    const claimed = new Set();
+    for (const b of fresh) {
+      const got = await rateOrNull(b);
+      if (!got) { n.adiadas++; continue; } // cotação fora do ar agora: tenta de novo na próxima
+      const r = got.r;
+      const date = localDate(b.placedAt), ev = splitEvent(b.event);
+      // Valor exato em R$ pela cotação da hora da aposta, sem arredondar.
+      const stake = r ? b.stake * r : 0;
+      const cashout = b.status === 'cashout' && r ? b.payout * r : undefined;
+      const orig = { currency: b.currency, stake: b.stake, payout: b.payout, rate: r || null };
+      const cands = pool.filter((d) => !claimed.has(d.id) && Math.abs(dayDiff(d.date, date)) <= 1 && oddClose(d.odd, b.odd) && sameEvent(d, ev));
+
+      if (cands.length === 1) {
+        const d = cands[0];
+        claimed.add(d.id);
+        const result = b.status === 'pendente' && FINAL.has(d.result) ? d.result : b.status;
+        const useStake = r ? stake : d.stake;
+        const co = result === 'cashout' ? (cashout !== undefined ? cashout : d.cashout) : undefined;
+        const fields = { extId: b.extId, account: account.name, orig, result, profit: calcProfit(useStake, d.odd, result, co), updatedAt: now };
+        if (r) fields.stake = stake; // ficha casada também fica com a stake exata
+        const remove = [];
+        if (result === 'cashout' && cashout !== undefined) fields.cashout = cashout;
+        if (result !== 'cashout' && d.cashout !== undefined) remove.push('cashout');
+        if (!r || b.review) { fields.review = 'conferir'; n.conferir++; }
+        store.update(d.id, fields, remove);
+        seen[b.extId] = enc(b.status, d.id);
+        n.casadas++;
+        continue;
+      }
+
+      const bet = {
+        id: fixedId(b.extId), date, sport: b.sport || '', competition: '', bookie: account.house,
+        team1: ev.team1, team2: ev.team2, teams: ev.teams, market: b.market || '', tipster: '', notes: '',
+        kind: 'simples', result: b.status, stake, odd: b.odd, profit: calcProfit(stake, b.odd, b.status, cashout),
+        // createdAt = hora da aposta: o app usa a unidade da banca que valia naquele momento (unitValueAt).
+        createdAt: b.placedAt, updatedAt: now,
+        account: account.name, source, extId: b.extId, orig,
+      };
+      if (account.bankId) bet.bankId = account.bankId;
+      if (cashout !== undefined) bet.cashout = cashout;
+      // Mais de uma ficha parecida, sem cotação ou leitor em dúvida: entra com o selo "conferir".
+      if (cands.length > 1 || !r || b.review) { bet.review = 'conferir'; n.conferir++; }
+      store.create(bet);
+      seen[b.extId] = enc(b.status, '');
+      n.novas++;
+    }
+  }
+
+  // Saldo: grava só quando muda.
+  if (balance && Number.isFinite(balance.amount)) {
+    const old = await store.balance(account.id);
+    if (!old || old.amount !== balance.amount || old.currency !== balance.currency) {
+      store.setBalance(account.id, { amount: balance.amount, currency: balance.currency, at: now, source });
+    }
+    n.saldo = true;
+  }
+
+  // "at" também serve para o alerta de coletor parado (fase 3).
+  store.saveState(key, { at: now, full: true, seen });
+  await store.commit();
+  return n;
+}

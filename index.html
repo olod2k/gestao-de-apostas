@@ -2585,7 +2585,11 @@ function resetForm(){
 
 $('bet-form').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const odd = parseNum($('f-odd').value), stake = round2(stakeReais());
+  const odd = parseNum($('f-odd').value);
+  let stake = round2(stakeReais());
+  // Ficha do monitor (casa cripto): a stake exata em R$ não é arredondada quando o campo não foi mexido.
+  const orig = editingId ? bets.find(x => x.id === editingId) : null;
+  if(orig && Number(orig.stake) > 0 && round2(Number(orig.stake)) === stake) stake = Number(orig.stake);
   if(!(odd >= 1)){ showToast('Odd inválida', 'A odd precisa ser 1 ou maior.', 'err'); $('f-odd').focus(); return; }
   if(!(stake > 0)){ showToast('Stake inválida', 'Informe o valor apostado.', 'err'); $('f-stake').focus(); return; }
   if(formResult === 'cashout' && $('f-cashout').value === ''){ showToast('Falta o valor do cashout', 'Informe quanto voltou da casa.', 'err'); $('f-cashout').focus(); return; }
@@ -2661,7 +2665,7 @@ function editBet(id){
   renderBankSelects();
   $('f-bank').value = betBankId(b);
   $('f-odd').value = b.odd || '';
-  $('f-stake').value = b.stake || '';
+  $('f-stake').value = b.stake ? round2(b.stake) : '';
   $('f-cashout').value = b.cashout ?? '';
   setKind(b.kind === 'multipla' ? 'multipla' : 'simples');
   setResult(b.result || 'pendente');

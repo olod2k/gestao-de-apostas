@@ -14,7 +14,8 @@
         "CLAUDE.md",
         "README.md",
         "docs/**",
-        "firestore.rules"
+        "firestore.rules",
+        "monitor/**"
       ],
       "headers": [
         {
@@ -42,7 +43,8 @@
         "CLAUDE.md",
         "README.md",
         "docs/**",
-        "firestore.rules"
+        "firestore.rules",
+        "monitor/**"
       ],
       "headers": [
         {

@@ -1,0 +1,49 @@
+# Publica o site no Firebase Hosting (gestaodeapostas.web.app e apostas-e3512.web.app)
+# sempre que o app muda na main. Também dá para rodar à mão na aba Actions.
+# Usa o segredo FIREBASE_SERVICE_ACCOUNT (conta github-apostas, papel "Administrador do Firebase Hosting").
+name: Publicar site
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - index.html
+      - manifest.webmanifest
+      - sw.js
+      - icons/**
+      - firebase.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publicar-site
+  cancel-in-progress: false
+
+jobs:
+  hosting:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Conferir segredo
+        id: segredo
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -n "$SA" ]; then echo "ok=1" >> "$GITHUB_OUTPUT"
+          else echo "::warning::Segredo FIREBASE_SERVICE_ACCOUNT ainda não configurado: o site não foi publicado."; fi
+      - uses: actions/setup-node@v7
+        if: steps.segredo.outputs.ok == '1'
+        with:
+          node-version: 24
+      - name: Publicar no Firebase Hosting
+        if: steps.segredo.outputs.ok == '1'
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
+          npx --yes firebase-tools@15 deploy --only hosting --project apostas-e3512 --non-interactive
+          rm -f "$RUNNER_TEMP/sa.json"

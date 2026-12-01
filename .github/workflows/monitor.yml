@@ -1,0 +1,53 @@
+# Monitor de apostas (docs/monitor.md, fase 2): coletor da Cloudbet a cada 15 min.
+# Dispara só por agenda ou à mão (nunca por pull request), para um fork não chegar aos segredos.
+# O log é público: o script só imprime contagens.
+name: Monitor de apostas
+
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'   # a cada 15 min, fora da virada da hora (quando o GitHub atrasa mais)
+    - cron: '30 4 1 * *'           # dia 1 de cada mês: mantém o agendamento ativo
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: monitor
+  cancel-in-progress: false
+
+jobs:
+  cloudbet:
+    if: github.event.schedule != '30 4 1 * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: monitor
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: monitor/package-lock.json
+      - run: npm ci --omit=dev --no-audit --no-fund
+      - name: Coletar apostas da Cloudbet
+        run: node cloudbet.mjs
+        env:
+          CLOUDBET_API_KEY: ${{ secrets.CLOUDBET_API_KEY }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FIREBASE_UID: ${{ secrets.FIREBASE_UID }}
+
+  # O GitHub desliga agendamentos de repositório público após 60 dias sem atividade.
+  # Reativar o próprio workflow pela API conta como atividade (sem criar commit).
+  manter-ativo:
+    if: github.event.schedule == '30 4 1 * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/monitor.yml/enable"
+        env:
+          GH_TOKEN: ${{ github.token }}

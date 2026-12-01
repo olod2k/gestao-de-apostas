@@ -126,6 +126,22 @@ async def main():
         await pg.select_option('#f-fsource', '', force=True); await pg.select_option('#f-fsource', 'robo', force=True); await pg.wait_for_timeout(200)
         confere('filtro de origem "Robô" mostra só a ficha do coletor', (await pg.text_content('#f-count')).startswith('1 de'), await pg.text_content('#f-count'))
         await pg.select_option('#f-fsource', '', force=True)
+        # monitor (fase 2): ficha da Cloudbet com a stake exata em R$ (9,8 USDT x 5,4321) não é arredondada ao editar
+        exata = 9.8 * 5.4321
+        await pg.evaluate("""(s) => { const b = JSON.parse(localStorage.getItem('bets')); const t = Date.now() - 3600e3;
+          b.push({ id:'ext-cloudbet-r1', date:'2026-11-21', bookie:'Cloudbet', team1:'Arsenal', team2:'Chelsea', teams:'Arsenal x Chelsea', market:'Resultado final: Arsenal', sport:'Futebol', kind:'simples', bankId:'principal',
+            result:'pendente', stake:s, odd:1.85, profit:0, createdAt:t, updatedAt:t, account:'Cloudbet principal', source:'api', extId:'r1', orig:{currency:'USDT', stake:9.8, payout:0, rate:5.4321} });
+          localStorage.setItem('bets', JSON.stringify(b)); }""", exata)
+        await pg.goto(APP + '#historico'); await pg.reload(); await pg.wait_for_timeout(600)
+        await pg.click('#ledger [data-edit="ext-cloudbet-r1"]'); await pg.wait_for_timeout(200)
+        confere('ao editar, a stake exata aparece com 2 casas', await pg.input_value('#f-stake') == '53.23', await pg.input_value('#f-stake'))
+        await pg.fill('#f-tipster', 'Tipster Cripto'); await pg.click('#submit-btn'); await pg.wait_for_timeout(300)
+        cb = await pg.evaluate("JSON.parse(localStorage.getItem('bets')).find(b=>b.id==='ext-cloudbet-r1')")
+        confere('editar sem mexer na stake mantém o valor exato (sem arredondar)', cb['stake'] == exata and cb['tipster'] == 'Tipster Cripto' and cb['orig']['rate'] == 5.4321, cb)
+        await pg.click('#ledger [data-edit="ext-cloudbet-r1"]'); await pg.wait_for_timeout(200)
+        await pg.fill('#f-stake', '60'); await pg.click('#submit-btn'); await pg.wait_for_timeout(300)
+        cb = await pg.evaluate("JSON.parse(localStorage.getItem('bets')).find(b=>b.id==='ext-cloudbet-r1')")
+        confere('mudar a stake na tela grava o valor digitado', cb['stake'] == 60, cb)
         await pg.click('.bottomnav [data-nav=banca]'); await pg.wait_for_timeout(200)
         await pg.screenshot(path='m_banca.png', full_page=True)
         # nova banca + todas

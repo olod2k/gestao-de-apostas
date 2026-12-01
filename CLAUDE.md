@@ -38,7 +38,20 @@ Converse com ele em português (pt-BR). Ele não é programador: explique em lin
 - O app grava `source` nas fichas novas: `print` quando veio do print ou da linha colada (`fillForm` → `formSource`), `manual` no resto. Editar pela tela **mantém** os campos do monitor (`Object.assign` sobre a ficha antiga) e **tira** o `review` (salvar = conferida).
 - Tela: selo "conferir" (`needsReview`), conta embaixo da casa, etiqueta API/Robô, filtro "Origem" no Histórico (`f-fsource`, com "Para conferir"), aviso no Painel (`review-banner`).
 - `settings/monitor` `{accounts:[{id,house,name,bankId,currency,collector:'api'|'robo'|'print'}], chatId}` — cartão "Contas monitoradas" em Banca e dados (`renderAccounts`). O token do bot nunca fica aqui.
-- Próximas fases: 2 (Cloudbet pelo Actions), 3 (Telegram), 4 (robô no PC com a Stake)… — ver o plano. **Não** aplicar a exigência do App Check no Firestore (o robô do PC deixaria de gravar); no AI Logic pode.
+- **Fase 2 feita (dez/2026), falta o primeiro teste real com a chave.** Pasta `monitor/` (Node ≥ 22, só `firebase-admin`), fora do site (`firebase.json` ignora `monitor/**`):
+  - `comum.mjs`: **contrato comum** dos coletores. O leitor da casa entrega `{extId, placedAt, event, market, sport, odd, currency, stake, payout, status, review?}` (valores na moeda da casa, `status` já no formato do app) e `runCollector()` faz o resto: cotação, casamento, gravação e estado. As próximas casas só escrevem o leitor.
+  - `cloudbet.mjs`: leitor da Cloudbet (API oficial, header `X-API-Key`, base `https://sports-api.cloudbet.com/pub`). Histórico: tenta `GET /v4/bets/history`, `GET /v3/…` e `POST /v3/…` (a doc oficial é contraditória) com `limit/offset`; saldo em `/v1/account/currencies` e `/v1/account/currencies/{moeda}/balance`. Status: ACCEPTED→pendente, WIN, LOSS, PUSH→void, HALF_WIN/HALF_LOSS, PARTIAL (dead heat)→cashout com o retorno real; PENDING_ACCEPTANCE e recusadas não viram ficha; `PLAY_*` (dinheiro de teste) é ignorado; LAY entra com "conferir". Nunca chama `/bets/place`.
+  - `firestore.mjs`: acesso pela conta de serviço; grava em lote no fim.
+  - Ficha do coletor: ID `ext-<casa>-<extId>`, `createdAt` = **hora da aposta** (para `unitValueAt` usar a unidade daquele momento), `source: 'api'`, `bankId` e `account` da conta, `date` no fuso de Brasília.
+  - **Stake exata em R$:** valor da casa × cotação do minuto da aposta (Binance pública, `data-api.binance.vision`, par com BRL ou via USDT), **sem arredondar**. Retorno/cashout usam a mesma cotação; `orig = {currency, stake, payout, rate}`. Sem cotação: stake 0 e "conferir"; cotação fora do ar: a aposta espera a próxima execução. O lucro segue o `calcProfit` do app (centavos).
+  - Casamento: ficha sem `extId`, mesma casa, data ±1 dia, odd até 5% e mesmo evento (palavras dos times, aceita "Man" = "Manchester"). Uma candidata: recebe `extId`, `account`, `orig`, a stake exata e o resultado da casa (se a casa ainda está pendente e o Lucas já deu o resultado, fica o dele). Mais de uma: cria a ficha do coletor com `review: "conferir"`.
+  - `monitor/state` → campo `cloudbet:<id da conta>` = `{at, full, seen:{extId: "status" ou "status|idDaFicha"}}` (`|-` = ficha apagada, não mexer). Guarda todas as apostas vistas (~50 bytes cada), então nunca relê o Firestore à toa; depois da primeira importação, o histórico da casa só é lido até achar as pendentes. Tombstone impede recriar ficha apagada. `balances/{conta}` = `{amount, currency, at, source}`, gravado só quando muda.
+  - Logs públicos: só contagens. Erros viram frases sem valores (`describe()`).
+  - No app: editar uma ficha com stake exata sem mexer no campo mantém o valor exato (o campo mostra 2 casas).
+- `.github/workflows/monitor.yml`: aos 7, 22, 37 e 52 min de cada hora (e à mão); dia 1 de cada mês reativa o próprio workflow pela API (o GitHub desliga agendamento após 60 dias sem atividade). Sem segredos ou sem conta "Cloudbet / API oficial" em Contas monitoradas, sai sem erro. Segredos: `CLOUDBET_API_KEY`, `FIREBASE_SERVICE_ACCOUNT`, `FIREBASE_UID`.
+- Conta de serviço `github-apostas@apostas-e3512.iam.gserviceaccount.com` (criada em dez/2026) com 3 papéis: Usuário do Cloud Datastore (Firestore), Administrador do Firebase Hosting e Leitor de chaves de API (publicar o site). O JSON dela fica só no segredo `FIREBASE_SERVICE_ACCOUNT`.
+- **Primeiro teste real ainda em aberto:** (1) se o histórico da API traz as apostas feitas no site/celular ou só as feitas pela API; (2) se a Cloudbet aceita chamadas dos servidores do GitHub (403 = plano B: rodar `monitor/cloudbet.mjs` no robô do PC); (3) se o histórico vem do mais recente para o mais antigo (se não vier, o coletor lê tudo a cada vez, o que só custa chamadas à Cloudbet).
+- Próximas fases: 3 (Telegram), 4 (robô no PC com a Stake)… — ver o plano. **Não** aplicar a exigência do App Check no Firestore (o robô do PC deixaria de gravar); no AI Logic pode.
 
 ## Leitura do print (IA)
 
@@ -56,7 +69,7 @@ Testado em Chrome headless (modo local, Firebase bloqueado): import da planilha 
 2. Gemini (novembro de 2026): o AI Logic **já está ativado** — chamadas reais chegam ao Gemini. `gemini-2.5-flash` não existe mais para projetos novos (404); `gemini-3.8-flash` às vezes responde 500 por alta demanda. A leitura de print real ainda não foi testada com um print de verdade.
    **Conferência de resultados** (`cb.checkResults`, `runResultCheck`): Gemini + `googleSearch` (grounding). No plano gratuito do Gemini a pesquisa Google **não está disponível** (resposta 429); exige o plano pago do projeto (Blaze), que inclui 5 mil pesquisas grátis por mês. As sugestões ficam só no aparelho (`localStorage` `apostas_ai_sug_v1`) e o Lucas confirma cada uma (ou "Confirmar N sugestões", que ignora as de certeza baixa). **Está desligada (`AI_CHECK_ON = false`)** até o projeto ter o plano pago; para ligar, trocar para `true`. Conferência automática ao abrir: no máximo a cada 6 h (`apostas_ai_auto_v1`), desligável em Banca → Leitura de print (`settings.prefs.autoCheck`).
 3. Regras de segurança do Firestore: **feito (dez/2026)**. `firestore.rules` no repositório: cada usuário logado só lê/grava `users/{uid}/**` (inclui as pastas do monitor). Testadas no simulador oficial (Rules API `:test`, 14 casos: dono acessa, outro usuário e sem login são bloqueados) e publicadas com `firebase deploy --only firestore:rules`.
-4. Hospedagem: **no ar** pelo Firebase Hosting em `https://gestaodeapostas.web.app` (e também `https://apostas-e3512.web.app`, mesmo conteúdo). Publicar com `firebase deploy --only hosting` na raiz; o `firebase.json` envia só o `index.html` para os dois endereços. Falta: deploy automático pelo GitHub Actions e testar o login no endereço novo (se reclamar de domínio, adicionar em Authentication → Settings → Domínios autorizados).
+4. Hospedagem: **no ar** pelo Firebase Hosting em `https://gestaodeapostas.web.app` (e também `https://apostas-e3512.web.app`, mesmo conteúdo). **Publicação automática (dez/2026):** o Lucas pediu que o site seja atualizado pelo repositório. `.github/workflows/publicar-site.yml` publica nos dois endereços a cada push na `main` que mexe no app (`index.html`, `manifest.webmanifest`, `sw.js`, `icons/`, `firebase.json`), ou à mão na aba Actions. Usa o segredo `FIREBASE_SERVICE_ACCOUNT`; sem ele, avisa e não publica. Então: **trabalhar direto na `main` e dar push** já atualiza o site. O `firebase.json` publica a raiz menos o que está em `ignore` (testes, docs, `monitor/`, arquivos ocultos). As regras do Firestore continuam com deploy manual (`firebase deploy --only firestore:rules`). Falta: testar o login no endereço novo (se reclamar de domínio, adicionar em Authentication → Settings → Domínios autorizados).
 5. App Check: **ligado no site** com reCAPTCHA Enterprise (chave do site em `APPCHECK_SITE_KEY` no `index.html`, registrada no App Check do projeto). A **exigência ainda não está aplicada** em nenhum serviço: acompanhar as métricas no console (App Check) por alguns dias e só então aplicar no AI Logic e no Firestore. Os testes locais não passam pelo App Check (domínio não autorizado na chave).
 6. Opcional: manifest/ícone para "Adicionar à tela inicial"; desativar o cadastro de novas contas (Authentication → Configurações → Ações do usuário).
 
@@ -66,8 +79,15 @@ Testado em Chrome headless (modo local, Firebase bloqueado): import da planilha 
 
 ```
 cd tests && npm install --no-save xlsx@0.18.5 && pip install playwright
-python e2e.py        # fluxo geral (banca, import, registro, limites, lixeira, monitor fase 1, backup)
+python e2e.py        # fluxo geral (banca, import, registro, limites, lixeira, monitor fases 1 e 2, backup)
 python print_ia.py   # leitura do print com o Gemini simulado
+```
+
+Coletores do monitor (`node:test`, sem internet: Cloudbet, cotação e Firestore simulados; o teste do Firestore de verdade roda no emulador, que precisa de Java):
+
+```
+cd monitor && npm ci && node --test test/
+firebase emulators:exec --only firestore --project demo-apostas "cd monitor && node --test test/"   # na raiz
 ```
 
 No PC do Lucas o Python está em `%LOCALAPPDATA%ProgramsPythonPython312python.exe` (use `PYTHONIOENCODING=utf-8`). `tests/comum.py` acha o Chrome/Edge do sistema (Windows ou Linux) ou usa a variável `CHROME`.

@@ -110,7 +110,7 @@ O repositório é público: qualquer um pode ver o código, mas os segredos e os
 - **Segredos só em GitHub Secrets:** `CLOUDBET_API_KEY`, `FIREBASE_SERVICE_ACCOUNT`, `FIREBASE_UID`, `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`. Nunca no código, no `index.html` ou em `settings/`.
 - **Logs do Actions também são públicos.** Os scripts não imprimem valores, eventos, saldos nem IDs, só contagens ("2 novas, 1 liquidada").
 - **O workflow dispara só por agenda ou à mão** (`schedule` e `workflow_dispatch`), nunca por pull request. Assim, um fork não chega aos segredos.
-- **A conta de serviço do Firebase dá acesso total ao projeto.** Criar uma só para o monitor, guardar o JSON só no GitHub Secrets e apagar a cópia baixada. Se vazar, revogar a chave no console e gerar outra.
+- **Conta de serviço só com o necessário.** A `github-apostas` foi criada só para o GitHub, com 3 papéis: Usuário do Cloud Datastore (gravar no Firestore), Administrador do Firebase Hosting e Leitor de chaves de API (publicar o site a cada mudança na `main`). O JSON fica só no GitHub Secrets e a cópia baixada é apagada. Se vazar, revogar a chave no console e gerar outra.
 - **Regras do Firestore primeiro** (pendência 3 do CLAUDE.md): cada usuário só lê e grava `users/{uid}/**`. A conta de serviço passa por cima das regras; o robô, não.
 - **App Check:** se a exigência for aplicada no Firestore, o robô para de gravar. A exigência fica só no AI Logic.
 - **A chave de Trading da Cloudbet também permite apostar.** O coletor usa só os endpoints de leitura (histórico, status e saldo). Só o módulo opcional de apostas automáticas usa o de apostar.
@@ -141,6 +141,7 @@ Sete fases e uma reserva, cada uma útil sozinha, indo da mais segura à mais tr
    - Pronto quando: uma ficha com `extId` e `review` aparece com o selo, e o simulador de regras nega leitura a outro usuário.
 2. **Cloudbet pelo Actions.** `monitor/cloudbet.mjs`, o workflow a cada 15 min, o casamento com fichas existentes e a conversão exata para R$ pela cotação do momento da aposta. O contrato comum dos coletores nasce aqui, para as próximas casas reaproveitarem.
    - Pronto quando: uma aposta nova na Cloudbet aparece no app em até 15 min, sem duplicar ficha feita à mão ou pelo print, e vira green ou red sozinha.
+   - Situação (dez/2026): código, workflow e testes prontos (`monitor/`, `.github/workflows/monitor.yml`); falta o primeiro teste com a chave de verdade.
 3. **Alertas no Telegram.** Job de alertas no workflow, resumo das 23h, aviso de limite e aviso de robô parado.
    - Pronto quando: o green ou red da fase 2 chega no Telegram, e o log do Actions não mostra nenhum valor.
 4. **Robô no PC com a Stake.** Pasta `robo/` (Node e Playwright), instalador que cria a tarefa no Agendador (ao ligar o PC e a cada 30 min), modo configuração e leitor da Stake.

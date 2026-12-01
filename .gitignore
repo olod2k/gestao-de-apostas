@@ -6,3 +6,4 @@ tests/*.json
 tests/exp.xlsx
 __pycache__/
 !icons/*.png
+firestore-debug.log

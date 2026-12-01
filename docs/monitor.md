@@ -30,7 +30,7 @@ Nenhum campo atual de `users/{uid}/bets/{id}` muda: o monitor só acrescenta cam
 | `account` | "Stake principal" | separar contas da mesma casa |
 | `source` | `api`, `robo`, `print`, `manual` | de onde a ficha veio |
 | `extId` | "123456" | ID da aposta na casa; chave contra duplicata |
-| `orig` | `{currency: "USDT", stake: 9.8, payout: 18.1}` | valores na moeda da casa, só para conferência |
+| `orig` | `{currency: "USDT", stake: 9.8, payout: 18.1, rate: 5.4321}` | valores na moeda da casa e a cotação em R$ usada na conversão, só para conferência |
 | `review` | "conferir" | ficha que o coletor não conseguiu casar sozinho |
 
 Documentos novos, todos dentro de `users/{uid}/` (as regras de segurança cobrem tudo de uma vez):
@@ -43,7 +43,12 @@ Regras de gravação:
 
 - **ID fixo por aposta:** ficha criada por coletor usa o ID `ext-<casa>-<extId>` (ex.: `ext-cloudbet-123456`). A mesma aposta gravada duas vezes sobrescreve a si mesma, sem leitura antes.
 - **Casar com ficha existente:** antes de criar, o coletor procura ficha sem `extId` da mesma casa, com data a até 1 dia, odd parecida e mesmo evento (vinda do print ou feita à mão). Uma só candidata: preenche `extId` nela. Mais de uma: grava com `review: "conferir"` e o app mostra um aviso.
-- **Stake em R$ pela unidade:** `stake` continua em R$. Nas casas cripto (Cloudbet, Duel, Weiss), o coletor converte o valor, divide pela unidade da banca naquela data (`unitValueAt`) e arredonda para o múltiplo de 0,25 u mais próximo. O valor exato da casa fica em `orig`.
+- **Stake exata em R$, sem arredondar:** `stake` continua em R$. Nas casas cripto (Cloudbet, Duel, Weiss), o coletor converte o valor exato da aposta para R$ pela cotação do momento em que ela foi feita (o minuto da aposta) e grava o resultado como está, sem arredondar para unidades nem para centavos.
+  - **Unidades:** são o equivalente exato. Elas não são gravadas: o app divide a stake pela unidade da banca na hora da aposta (`unitValueAt`). Por isso a ficha do coletor leva `createdAt` = hora da aposta na casa, e vale a unidade daquele momento mesmo quando a ficha entra depois (importação do passado).
+  - **Mesma cotação para tudo:** retorno, lucro e cashout em R$ usam a cotação da hora da aposta. A variação da moeda depois disso não mexe no resultado da ficha.
+  - **Conferência:** o valor na moeda da casa e a cotação usada ficam em `orig` (`currency`, `stake`, `payout`, `rate`).
+  - **Ficha casada:** ao casar com uma ficha feita à mão ou pelo print, o coletor também troca a stake dela pelo valor exato convertido.
+  - **Fonte da cotação:** preços públicos da Binance (`data-api.binance.vision`, sem chave e sem custo), vela de 1 minuto do par da moeda com BRL. Se não houver par direto, passa pelo USDT. Sem cotação, a ficha entra com `review: "conferir"`.
 - **Banca:** cada conta em `settings/monitor` aponta para um `bankId`; ficha de coletor sempre leva o `bankId` da conta.
 
 ## Coletores por casa
@@ -134,7 +139,7 @@ Sete fases e uma reserva, cada uma útil sozinha, indo da mais segura à mais tr
 
 1. **Base.** Regras do Firestore cobrindo `users/{uid}/**`. O app passa a ler os campos novos (conta na ficha, filtro por `source`, selo "conferir"). Tela "Contas monitoradas" em Banca e dados, para adicionar qualquer casa, gravando `settings/monitor`.
    - Pronto quando: uma ficha com `extId` e `review` aparece com o selo, e o simulador de regras nega leitura a outro usuário.
-2. **Cloudbet pelo Actions.** `monitor/cloudbet.mjs`, o workflow a cada 15 min, o casamento com fichas existentes e a conversão para unidades. O contrato comum dos coletores nasce aqui, para as próximas casas reaproveitarem.
+2. **Cloudbet pelo Actions.** `monitor/cloudbet.mjs`, o workflow a cada 15 min, o casamento com fichas existentes e a conversão exata para R$ pela cotação do momento da aposta. O contrato comum dos coletores nasce aqui, para as próximas casas reaproveitarem.
    - Pronto quando: uma aposta nova na Cloudbet aparece no app em até 15 min, sem duplicar ficha feita à mão ou pelo print, e vira green ou red sozinha.
 3. **Alertas no Telegram.** Job de alertas no workflow, resumo das 23h, aviso de limite e aviso de robô parado.
    - Pronto quando: o green ou red da fase 2 chega no Telegram, e o log do Actions não mostra nenhum valor.

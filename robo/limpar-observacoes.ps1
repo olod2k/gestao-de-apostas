@@ -1,5 +1,5 @@
-﻿# Limpeza única: tira das observações das fichas os textos que a skill do Smart Score escrevia sozinha
-# ("Importada do Smart Score · HH:MM" e "resultado conferido no Smart Score"). O que você escreveu fica.
+﻿# Limpeza única: tira das observações das fichas o que automação escreveu (textos da skill do Smart Score e
+# observações de conferência/importação feitas por IA). Observação sem essas marcas fica como está.
 # Sem -Aplicar só mostra o que mudaria. Com -Aplicar grava e, antes, guarda um backup das observações antigas
 # em %LOCALAPPDATA%\GestaoApostas\backup-observacoes-<data>.json.
 # Usa o login do app guardado pelo instalar-cloudbet.ps1 (só neste processo; some quando ele termina).

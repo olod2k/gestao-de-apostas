@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runCollector, makeRates, TransientError, calcProfit, localDate, sameEvent, splitEvent } from '../comum.mjs';
 import { mapBet, marketLabel, readHistory, main, describe, CloudbetError } from '../cloudbet.mjs';
+import { LoginError, FirestoreRestError } from '../firestore-rest.mjs';
 
 // Firestore em memória com a mesma interface do firestore.mjs.
 function memStore({ bets = [], tombstones = [], settings = null, state = {} } = {}) {
@@ -318,5 +319,8 @@ test('main: segredos faltando não falha; execução completa só imprime contag
 test('erros sem valores no log', () => {
   assert.match(describe(new CloudbetError(403)), /plano B/);
   assert.match(describe(new CloudbetError(401)), /CLOUDBET_API_KEY/);
+  assert.match(describe(new LoginError(400, "INVALID_LOGIN_CREDENTIALS")), /rode o instalador de novo/);
+  assert.match(describe(new FirestoreRestError(403)), /regras do Firestore/);
+  for (const e of [new LoginError(400, "INVALID_LOGIN_CREDENTIALS"), new FirestoreRestError(500), new CloudbetError(0)]) assert.ok(!/@/.test(describe(e)));
   assert.match(describe({ code: 7 }), /papéis da conta de serviço/);
 });

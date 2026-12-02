@@ -108,6 +108,7 @@ Com as apostas chegando sozinhas, o monitor faz três coisas:
 O repositório é público: qualquer um pode ver o código, mas os segredos e os dados ficam fora dele.
 
 - **Segredos só em GitHub Secrets:** `CLOUDBET_API_KEY`, `FIREBASE_SERVICE_ACCOUNT`, `FIREBASE_UID`, `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`. Nunca no código, no `index.html` ou em `settings/`.
+- **No PC, segredos só no Gerenciador de Credenciais do Windows:** a chave da Cloudbet e o login do app do coletor no PC. O Lucas digita no instalador; o registro local (`cloudbet.log`) também só tem contagens.
 - **Logs do Actions também são públicos.** Os scripts não imprimem valores, eventos, saldos nem IDs, só contagens ("2 novas, 1 liquidada").
 - **O workflow dispara só por agenda ou à mão** (`schedule` e `workflow_dispatch`), nunca por pull request. Assim, um fork não chega aos segredos.
 - **Conta de serviço só com o necessário.** A `github-apostas` foi criada só para o GitHub, com 3 papéis: Usuário do Cloud Datastore (gravar no Firestore), Administrador do Firebase Hosting e Leitor de chaves de API (publicar o site a cada mudança na `main`). O JSON fica só no GitHub Secrets e a cópia baixada é apagada. Se vazar, revogar a chave no console e gerar outra.
@@ -141,7 +142,7 @@ Sete fases e uma reserva, cada uma útil sozinha, indo da mais segura à mais tr
    - Pronto quando: uma ficha com `extId` e `review` aparece com o selo, e o simulador de regras nega leitura a outro usuário.
 2. **Cloudbet pelo Actions.** `monitor/cloudbet.mjs`, o workflow a cada 15 min, o casamento com fichas existentes e a conversão exata para R$ pela cotação do momento da aposta. O contrato comum dos coletores nasce aqui, para as próximas casas reaproveitarem.
    - Pronto quando: uma aposta nova na Cloudbet aparece no app em até 15 min, sem duplicar ficha feita à mão ou pelo print, e vira green ou red sozinha.
-   - Situação (2/dez/2026): código, workflow e testes prontos (`monitor/`, `.github/workflows/monitor.yml`). No primeiro teste, a Cloudbet recusou os servidores do GitHub (HTTP 403; de um IP do Brasil ela responde). O agendamento no Actions ficou desligado e a Cloudbet vai para o plano B: o mesmo coletor rodando no PC. Na rede de casa, o DNS da operadora não resolve a Cloudbet, então o coletor no PC usa um DNS público.
+   - Situação (2/dez/2026): código, workflow e testes prontos (`monitor/`, `.github/workflows/monitor.yml`). No primeiro teste, a Cloudbet recusou os servidores do GitHub (HTTP 403; de um IP do Brasil ela responde). O agendamento no Actions ficou desligado e a Cloudbet foi para o plano B: o mesmo coletor rodando no PC (`robo/instalar-cloudbet.ps1`), pelo Agendador de Tarefas do Windows a cada 15 min enquanto o PC está ligado e o Lucas logado. No PC ele entra com o login do app (as regras do Firestore valem) e, como o DNS da operadora não resolve a Cloudbet, usa um DNS público só para ela.
 3. **Alertas no Telegram.** Job de alertas no workflow, resumo das 23h, aviso de limite e aviso de robô parado.
    - Pronto quando: o green ou red da fase 2 chega no Telegram, e o log do Actions não mostra nenhum valor.
 4. **Robô no PC com a Stake.** Pasta `robo/` (Node e Playwright), instalador que cria a tarefa no Agendador (ao ligar o PC e a cada 30 min), modo configuração e leitor da Stake.

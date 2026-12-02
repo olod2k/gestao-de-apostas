@@ -1,11 +1,15 @@
-// Coletor da Cloudbet (fase 2 do docs/monitor.md). Roda no GitHub Actions a cada 15 min.
+// Coletor da Cloudbet (fase 2 do docs/monitor.md). Roda a cada 15 min: no PC do Lucas (plano B, robo/) ou no GitHub Actions.
 // Só LÊ, pela API oficial (chave de Trading): histórico de apostas e saldo. Nunca chama o endpoint de apostar.
 // Os logs do Actions são públicos: este script só imprime contagens, nunca valores, eventos, saldos ou IDs.
 //
-// Segredos (GitHub Secrets): CLOUDBET_API_KEY, FIREBASE_SERVICE_ACCOUNT (JSON) e FIREBASE_UID.
+// Variáveis de ambiente:
+// - CLOUDBET_API_KEY (sempre);
+// - no PC: FIREBASE_EMAIL e FIREBASE_PASSWORD (login do app; vêm do Gerenciador de Credenciais do Windows) e MONITOR_DNS=1;
+// - no GitHub: FIREBASE_SERVICE_ACCOUNT (JSON) e FIREBASE_UID (GitHub Secrets).
 // A conta vem de Banca e dados → Contas monitoradas (casa "Cloudbet", coletor "API oficial").
 import { pathToFileURL } from 'node:url';
 import { runCollector, makeRates, splitEvent, FINAL } from './comum.mjs';
+import { LoginError, FirestoreRestError, signIn, openRestStore } from './firestore-rest.mjs';
 
 const BASE = 'https://sports-api.cloudbet.com/pub';
 const LIMIT = 50;
@@ -168,10 +172,21 @@ async function readBalance(client, wanted) {
 export function describe(e) {
   if (e instanceof CloudbetError) {
     if (e.status === 0) return 'a Cloudbet não respondeu';
-    if (e.status === 401) return 'a Cloudbet recusou a chave (HTTP 401): confira o segredo CLOUDBET_API_KEY';
-    if (e.status === 403) return 'a Cloudbet recusou a chamada (HTTP 403): chave sem permissão ou acesso bloqueado a partir do GitHub (plano B no docs/monitor.md)';
+    if (e.status === 401) return 'a Cloudbet recusou a chave (HTTP 401): confira a chave de API (no PC: rode o instalador de novo; no GitHub: segredo CLOUDBET_API_KEY)';
+    if (e.status === 403) return 'a Cloudbet recusou a chamada (HTTP 403): chave sem permissão ou acesso bloqueado nesta rede (o GitHub é bloqueado: plano B no docs/monitor.md)';
     if (e.status === 429) return 'a Cloudbet pediu para esperar (HTTP 429)';
     return `a Cloudbet respondeu HTTP ${e.status}`;
+  }
+  if (e instanceof LoginError) {
+    if (e.status === 0) return 'o login no app não respondeu (sem internet?)';
+    if (/INVALID|EMAIL_NOT_FOUND|MISSING_PASSWORD/.test(e.code)) return 'o login no app falhou: e-mail ou senha guardados no PC não conferem (rode o instalador de novo)';
+    if (/TOO_MANY/.test(e.code)) return 'o login no app foi bloqueado por muitas tentativas: espere um pouco';
+    return `o login no app falhou (HTTP ${e.status}${e.code ? ' ' + e.code : ''})`;
+  }
+  if (e instanceof FirestoreRestError) {
+    if (e.status === 0) return 'o Firestore não respondeu (sem internet?)';
+    if (e.status === 403) return 'o Firestore negou acesso (HTTP 403): confira as regras do Firestore';
+    return `o Firestore respondeu HTTP ${e.status}`;
   }
   if (e && e.code === 7) return 'o Firestore negou acesso (código 7): confira os papéis da conta de serviço';
   if (e && e.code === 16) return 'o Firestore não aceitou a conta de serviço (código 16): confira o segredo FIREBASE_SERVICE_ACCOUNT';
@@ -182,12 +197,17 @@ export function describe(e) {
 export async function main(env = process.env, deps = {}) {
   const log = deps.log || console.log;
   const key = env.CLOUDBET_API_KEY, sa = env.FIREBASE_SERVICE_ACCOUNT, uid = env.FIREBASE_UID;
-  if (!key || !sa || !uid) {
-    log('Segredos ainda não configurados (CLOUDBET_API_KEY, FIREBASE_SERVICE_ACCOUNT, FIREBASE_UID). Nada a fazer.');
+  const login = !!(env.FIREBASE_EMAIL && env.FIREBASE_PASSWORD);
+  if (!key || !(login || (sa && uid))) {
+    log('Segredos ainda não configurados (CLOUDBET_API_KEY e o acesso ao Firebase). Nada a fazer.');
     return 0;
   }
   let store = deps.store;
-  if (!store) {
+  if (!store && login) {
+    // No PC: entra com o e-mail e a senha do app; as regras do Firestore valem (só users/{uid} do próprio Lucas).
+    const session = await signIn({ email: env.FIREBASE_EMAIL, password: env.FIREBASE_PASSWORD });
+    store = openRestStore(session);
+  } else if (!store) {
     let serviceAccount;
     try { serviceAccount = JSON.parse(sa); } catch (e) {
       log('O segredo FIREBASE_SERVICE_ACCOUNT não é um JSON válido: cole o conteúdo inteiro do arquivo .json da conta de serviço.');
@@ -204,7 +224,9 @@ export async function main(env = process.env, deps = {}) {
   }
   if (accounts.length > 1) log('Aviso: há mais de uma conta da Cloudbet com coletor API; usando a primeira (cada chave é de uma conta só).');
   const account = accounts[0];
-  const client = deps.client || makeClient(key, deps.fetch);
+  // No PC o DNS da operadora não acha a Cloudbet: MONITOR_DNS=1 usa DNS público (só para a Cloudbet).
+  const cloudFetch = deps.fetch || (env.MONITOR_DNS === '1' ? (await import('./rede.mjs')).makeFetch() : undefined);
+  const client = deps.client || makeClient(key, cloudFetch);
   const stateKey = 'cloudbet:' + account.id;
   const state = await store.state();
   const prev = state[stateKey] || {};

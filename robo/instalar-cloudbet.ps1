@@ -27,7 +27,7 @@ if ((Resolve-Path $origem).Path -ne (Resolve-Path $base).Path) {
 $node = (Get-Command node.exe -ErrorAction SilentlyContinue).Source
 if (-not $node) { $node = Join-Path $env:ProgramFiles 'nodejs\node.exe' }
 if (-not (Test-Path $node)) { throw 'Node.js não encontrado. Instale a versão LTS em nodejs.org e rode de novo.' }
-$versao = [int](& $node -p 'process.versions.node.split(".")[0]')
+$versao = [int](((& $node --version) -replace '^v', '') -split '[.]')[0]
 if ($versao -lt 22) { throw "O Node.js deste PC é a versão $versao; precisa da 22 ou mais nova." }
 
 Write-Host '2/4  Chaves (ficam só neste PC, no Gerenciador de Credenciais do Windows)...'

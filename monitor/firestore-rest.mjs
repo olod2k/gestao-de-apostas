@@ -113,7 +113,10 @@ export function openRestStore({ uid, idToken, fetchFn = globalThis.fetch, projec
 
   return {
     async monitorSettings() { return getDoc('settings/monitor'); },
+    // settings/limits, settings/banks… (avisos)
+    async setting(name) { return getDoc('settings/' + name); },
     async state() { return (await getDoc('monitor/state')) || {}; },
+    async betsToReview() { return query(fieldFilter('review', 'EQUAL', toValue('conferir'))); },
     async getBets(ids) {
       const out = new Map();
       (await batchGet(ids.map((id) => 'bets/' + id))).forEach((d) => out.set(d.id, d));

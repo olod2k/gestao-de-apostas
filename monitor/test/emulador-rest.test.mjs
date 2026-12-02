@@ -95,4 +95,17 @@ test('Firestore REST + login (emuladores): regras valem, casa, cria, liquida, ap
   for (const secret of [email, password, 'Time A', 'acc-1', uid]) assert.ok(!text.includes(secret), 'log sem dados: ' + secret);
   assert.equal(await count(`${U}/bets`), 3);
   assert.equal((await get(`${U}/balances/acc-1`)).amount, 40);
+
+  // fase 3 (avisos no PC): configurações e fichas para conferir pela API REST, e o stop avisado no monitor/state
+  await put(`${U}/settings/limits`, { stopDay: 5, stopWeek: 0, maxStake: 0 });
+  await put(`${U}/bets/m9`, { id: 'm9', date: '2026-11-30', bookie: 'Stake', odd: 2, stake: 10, result: 'pendente', review: 'conferir' });
+  assert.deepEqual(await store.setting('limits'), { stopDay: 5, stopWeek: 0, maxStake: 0 });
+  assert.equal(await store.setting('nada'), null);
+  assert.deepEqual((await store.betsToReview()).map((b) => b.id), ['m9']);
+  await assert.rejects(openRestStore({ uid: 'outro', idToken: session.idToken }).setting('limits'), (e) => e instanceof FirestoreRestError && e.status === 403);
+  store.saveState('limites', { 'dia:b1': '2026-11-30' });
+  await store.commit();
+  st = await get(`${U}/monitor/state`);
+  assert.deepEqual(st.limites, { 'dia:b1': '2026-11-30' });
+  assert.equal(st['cloudbet:acc-1'].full, true, 'estado do coletor preservado');
 });

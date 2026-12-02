@@ -2,12 +2,15 @@
 #  1. copia o coletor para %LOCALAPPDATA%\GestaoApostas;
 #  2. pede a chave de API da Cloudbet e o e-mail e a senha do app (você digita; a chave e a senha não aparecem na tela)
 #     e guarda no Gerenciador de Credenciais do Windows;
-#  3. cria a tarefa "GestaoApostas - Coletor Cloudbet" no Agendador de Tarefas: escondida, a cada 15 min
+#  3. liga os avisos no Telegram (fase 3): pede o token do bot, acha o seu chat quando você manda "oi" ao bot,
+#     manda uma mensagem de teste e guarda token e chat no Gerenciador de Credenciais (só Enter pula);
+#  4. cria a tarefa "GestaoApostas - Coletor Cloudbet" no Agendador de Tarefas: escondida, a cada 15 min
 #     e ao entrar no Windows, só enquanto você está logado;
-#  4. roda uma vez e mostra o resultado.
-# Rodar de novo só atualiza os arquivos (as chaves continuam guardadas). Para trocar as chaves: -TrocarChaves.
+#  5. roda uma vez e mostra o resultado.
+# Rodar de novo só atualiza os arquivos (as chaves continuam guardadas). Para trocar as chaves da Cloudbet e do app:
+# -TrocarChaves. Para trocar o bot ou o chat do Telegram: -TrocarTelegram.
 # Para tirar tudo do PC: desinstalar-cloudbet.ps1.
-param([switch]$TrocarChaves)
+param([switch]$TrocarChaves, [switch]$TrocarTelegram)
 
 $ErrorActionPreference = 'Stop'
 $base = Join-Path $env:LOCALAPPDATA 'GestaoApostas'
@@ -18,7 +21,7 @@ $tarefa = 'GestaoApostas - Coletor Cloudbet'
 $origem = Split-Path $PSScriptRoot -Parent
 
 Write-Host ''
-Write-Host '1/4  Copiando o coletor...'
+Write-Host '1/5  Copiando o coletor...'
 New-Item -ItemType Directory -Force $destMonitor, $destRobo | Out-Null
 if ((Resolve-Path $origem).Path -ne (Resolve-Path $base).Path) {
     Copy-Item (Join-Path $origem 'monitor\*.mjs'), (Join-Path $origem 'monitor\package.json') $destMonitor -Force
@@ -30,7 +33,7 @@ if (-not (Test-Path $node)) { throw 'Node.js não encontrado. Instale a versão 
 $versao = [int](((& $node --version) -replace '^v', '') -split '[.]')[0]
 if ($versao -lt 22) { throw "O Node.js deste PC é a versão $versao; precisa da 22 ou mais nova." }
 
-Write-Host '2/4  Chaves (ficam só neste PC, no Gerenciador de Credenciais do Windows)...'
+Write-Host '2/5  Chaves (ficam só neste PC, no Gerenciador de Credenciais do Windows)...'
 . (Join-Path $destRobo 'credenciais.ps1')
 function Read-Escondido([string]$pergunta) {
     do { $s = Read-Host $pergunta -AsSecureString } while ($s.Length -eq 0)
@@ -46,7 +49,13 @@ if ($TrocarChaves -or -not (Read-GestaoSegredo 'app')) {
     Write-Host '     Login do app guardado.'
 } else { Write-Host '     Login do app já estava guardado.' }
 
-Write-Host '3/4  Agendando a coleta a cada 15 minutos...'
+Write-Host '3/5  Avisos no Telegram...'
+. (Join-Path $destRobo 'telegram.ps1')
+if ($TrocarTelegram -or -not (Read-GestaoSegredo 'telegram')) {
+    if (-not (Connect-GestaoTelegram)) { Write-Host '     Avisos no Telegram desligados por enquanto (para ligar: rode de novo com -TrocarTelegram).' }
+} else { Write-Host '     Telegram já estava ligado.' }
+
+Write-Host '4/5  Agendando a coleta a cada 15 minutos...'
 $usuario = [Security.Principal.WindowsIdentity]::GetCurrent().Name
 $powershell = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
 # conhost --headless: roda sem abrir janela.
@@ -57,7 +66,7 @@ $aoEntrar = New-ScheduledTaskTrigger -AtLogOn -User $usuario
 $config = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
     -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -MultipleInstances IgnoreNew
 $quem = New-ScheduledTaskPrincipal -UserId $usuario -LogonType Interactive -RunLevel Limited
-$descricao = 'Gestão de Apostas: lê o histórico e o saldo da Cloudbet e atualiza o app. Registro: %LOCALAPPDATA%\GestaoApostas\cloudbet.log'
+$descricao = 'Gestão de Apostas: lê o histórico e o saldo da Cloudbet, atualiza o app e manda os avisos no Telegram. Registro: %LOCALAPPDATA%\GestaoApostas\cloudbet.log'
 try {
     Register-ScheduledTask -TaskName $tarefa -Action $acao -Trigger $aCada15, $aoEntrar -Settings $config -Principal $quem -Description $descricao -Force | Out-Null
 } catch {
@@ -65,7 +74,7 @@ try {
     Register-ScheduledTask -TaskName $tarefa -Action $acao -Trigger $aCada15 -Settings $config -Principal $quem -Description $descricao -Force | Out-Null
 }
 
-Write-Host '4/4  Rodando agora uma vez (a primeira vez lê todo o histórico e pode levar alguns minutos)...'
+Write-Host '5/5  Rodando agora uma vez (a primeira vez lê todo o histórico e pode levar alguns minutos)...'
 $antes = if (Test-Path $log) { @(Get-Content $log -Encoding utf8).Count } else { 0 }
 Start-ScheduledTask -TaskName $tarefa
 $limite = (Get-Date).AddMinutes(5)

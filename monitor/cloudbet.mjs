@@ -5,11 +5,13 @@
 // Variáveis de ambiente:
 // - CLOUDBET_API_KEY (sempre);
 // - no PC: FIREBASE_EMAIL e FIREBASE_PASSWORD (login do app; vêm do Gerenciador de Credenciais do Windows) e MONITOR_DNS=1;
-// - no GitHub: FIREBASE_SERVICE_ACCOUNT (JSON) e FIREBASE_UID (GitHub Secrets).
+// - no GitHub: FIREBASE_SERVICE_ACCOUNT (JSON) e FIREBASE_UID (GitHub Secrets);
+// - avisos no Telegram (só no PC, fase 3): TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID e MONITOR_AVISOS_ARQUIVO.
 // A conta vem de Banca e dados → Contas monitoradas (casa "Cloudbet", coletor "API oficial").
 import { pathToFileURL } from 'node:url';
 import { runCollector, makeRates, splitEvent, FINAL } from './comum.mjs';
 import { LoginError, FirestoreRestError, signIn, openRestStore } from './firestore-rest.mjs';
+import { openAvisos, avisosDaColeta } from './avisos.mjs';
 
 const BASE = 'https://sports-api.cloudbet.com/pub';
 const LIMIT = 50;
@@ -204,6 +206,14 @@ export function describe(e) {
   return (e && e.name) || 'erro desconhecido';
 }
 
+// Falha que só se resolve com o Lucas (chave, senha, regras): avisa na hora. O resto (rede, 429, 5xx) só depois de 2 h.
+export function isGrave(e) {
+  if (e instanceof CloudbetError) return e.status === 401 || e.status === 403;
+  if (e instanceof LoginError) return e.status !== 0 && !/TOO_MANY/.test(e.code);
+  if (e instanceof FirestoreRestError) return e.status === 401 || e.status === 403;
+  return !!e && (e.code === 7 || e.code === 16);
+}
+
 export async function main(env = process.env, deps = {}) {
   const log = deps.log || console.log;
   const key = env.CLOUDBET_API_KEY, sa = env.FIREBASE_SERVICE_ACCOUNT, uid = env.FIREBASE_UID;
@@ -212,6 +222,20 @@ export async function main(env = process.env, deps = {}) {
     log('Segredos ainda não configurados (CLOUDBET_API_KEY e o acesso ao Firebase). Nada a fazer.');
     return 0;
   }
+  // Avisos no Telegram: só quando o token e o chat estão no ambiente (no PC). O log continua só com contagens.
+  const avisos = deps.avisos !== undefined ? deps.avisos
+    : openAvisos({ env, conta: 'Coletor da Cloudbet', fetchFn: deps.telegramFetch, log, now: deps.now ? () => deps.now : undefined });
+  try {
+    return await collect(env, deps, { log, key, sa, uid, login, avisos });
+  } catch (e) {
+    if (avisos) {
+      try { await avisos.falha(describe(e), isGrave(e)); } catch (x) { /* o erro que importa é o da coleta */ }
+    }
+    throw e;
+  }
+}
+
+async function collect(env, deps, { log, key, sa, uid, login, avisos }) {
   let store = deps.store;
   if (!store && login) {
     // No PC: entra com o e-mail e a senha do app; as regras do Firestore valem (só users/{uid} do próprio Lucas).
@@ -276,6 +300,16 @@ export async function main(env = process.env, deps = {}) {
   Object.entries(skipped).forEach(([k, v]) => parts.push(`${v} ignoradas (${k})`));
   log(`${prev.full ? '' : 'Primeira importação. '}Cloudbet: ${parts.join(' · ')}.`);
   if (unknown.size) log('Status que o coletor ainda não conhece: ' + [...unknown].join(', ') + '.');
+
+  if (avisos) {
+    let texto = null;
+    try {
+      texto = await avisosDaColeta({ store, conta: account.name || account.house, n, primeira: !prev.full, state, now: deps.now || Date.now() });
+    } catch (e) {
+      log('Avisos não montados: ' + describe(e) + '.');
+    }
+    await avisos.sucesso(texto);
+  }
   return 0;
 }
 

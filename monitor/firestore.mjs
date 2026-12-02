@@ -18,7 +18,10 @@ export function openStore({ serviceAccount, uid }) {
 
   return {
     async monitorSettings() { const s = await user.collection('settings').doc('monitor').get(); return s.exists ? s.data() : null; },
+    // settings/limits, settings/banks… (avisos e resumo)
+    async setting(name) { const s = await user.collection('settings').doc(name).get(); return s.exists ? s.data() : null; },
     async state() { const s = await stateRef.get(); return s.exists ? s.data() : {}; },
+    async betsToReview() { return (await betsCol.where('review', '==', 'conferir').get()).docs.map(withId); },
     async getBets(ids) {
       const out = new Map();
       for (const part of chunks([...new Set(ids)], 300)) {

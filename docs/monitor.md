@@ -19,7 +19,7 @@ Três coletores gratuitos gravam no mesmo Firestore, e tudo o que o monitor most
 
 &#91;embedded content: fluxo do monitor · 4 fontes, 4 coletores, 1 banco\]
 
-O app já escuta o Firestore em tempo real, então a ficha gravada por qualquer coletor aparece sozinha. Os alertas saem de um job do Actions que lê o Firestore e manda para o Telegram.
+O app já escuta o Firestore em tempo real, então a ficha gravada por qualquer coletor aparece sozinha. Os alertas saem do próprio coletor no PC, logo depois de cada verificação. O GitHub Actions cuida só do resumo diário e do aviso de robô parado, que precisam funcionar com o PC desligado.
 
 ## Modelo de dados no Firestore
 
@@ -57,12 +57,12 @@ Cada casa a que você der acesso vira uma conta em `settings/monitor`, com o seu
 
 | Casa | Coletor | Roda onde e quando | Pega apostas feitas no celular? |
 | --- | --- | --- | --- |
-| Cloudbet | API oficial | GitHub Actions, a cada 15 min, 24 h por dia | Sim |
+| Cloudbet | API oficial | PC, a cada 15 min enquanto ligado (a Cloudbet bloqueia servidores fora do Brasil) | Sim |
 | Stake, Duel, Weiss | Robô agendado | PC, ao ligar e a cada 30 min enquanto ligado | Sim, na próxima verificação com o PC ligado |
 | Qualquer casa nova | API, se houver; senão, robô | Actions ou PC | Sim |
 | Casa ainda sem coletor | Print do bilhete + IA | App (celular ou PC) | Sim |
 
-### Cloudbet: API oficial pelo GitHub Actions
+### Cloudbet: API oficial, pelo PC
 
 - A chave de Trading da Cloudbet dá acesso ao status e ao histórico das apostas. Ela só sai para conta com depósito (o equivalente a 10 EUR), o que quem já aposta lá cumpre. [Fonte](https://sportsapis.dev/apis/cloudbet)
 - Workflow agendado `.github/workflows/monitor.yml` roda `monitor/cloudbet.mjs` (Node) a cada 15 min: busca o histórico recente e o saldo, compara com `monitor/state` e grava só o que mudou.
@@ -76,7 +76,7 @@ Cada casa a que você der acesso vira uma conta em `settings/monitor`, com o seu
 - Nada se perde com o PC desligado: o histórico traz tudo, então uma aposta feita no celular entra na próxima verificação, já com o resultado se tiver liquidado.
 - O acesso sai da internet de casa, com IP brasileiro. Por isso a Stake e as casas sem API ficam no robô, e não no Actions.
 - **Modo configuração:** abre uma janela visível para o Lucas entrar na casa uma vez (a sessão fica salva). Na mesma janela, grava as respostas da casa num arquivo, que vai para o Claude Code escrever o leitor de uma casa nova. O Lucas não edita código.
-- **Sessão caída ou código pedido:** se a senha da casa estiver salva, o robô tenta entrar de novo sozinho. Se a casa pedir código ou captcha, ele marca isso no Firestore e o job de alertas avisa no Telegram.
+- **Sessão caída ou código pedido:** se a senha da casa estiver salva, o robô tenta entrar de novo sozinho. Se a casa pedir código ou captcha, ele marca isso no Firestore e avisa no Telegram.
 - Login no Firebase pela API REST, com o e-mail e a senha do app. A cada verificação, o robô grava a hora em `monitor/state`, para o alerta de robô parado.
 
 ### Print do bilhete: o que já existe, mais o menu Compartilhar
@@ -101,14 +101,14 @@ Com as apostas chegando sozinhas, o monitor faz três coisas:
 
 1. **Liquida sozinho.** Quando a casa liquida, o coletor troca `result` (win, loss, void, cashout e, quando a casa informa, halfwin/halfloss) e recalcula `profit` com a mesma regra do app (`calcProfit`). Isso cobre, de graça, o que a conferência por IA (`AI_CHECK_ON`) não faz no plano gratuito.
 2. **Confere o saldo de cada conta.** A cada leitura de saldo, a variação real (na moeda da casa) é comparada com a variação explicada pelas apostas liquidadas no período (`orig.stake` e `orig.payout`). Se sobrar diferença acima de meia unidade, sai um alerta de depósito, saque ou aposta sem ficha. Funciona igual em reais e em cripto, sem cotação.
-3. **Avisa no Telegram.** Bot próprio criado no @BotFather, só para mandar os avisos. Um job no mesmo workflow manda: aposta nova registrada pelo coletor, green ou red, ficha para conferir, diferença de saldo, sessão caída, robô parado há mais de 36 h e um resumo diário às 23h. Os limites que o app já tem (`settings/limits`: stopDay, stopWeek, maxStake) valem aqui também: aposta registrada pelo coletor que passa de um limite gera aviso.
+3. **Avisa no Telegram.** Bot próprio criado no @BotFather, só para mandar os avisos. O próprio coletor, no PC, manda logo depois de cada verificação: aposta nova registrada pelo coletor, green ou red, ficha para conferir, diferença de saldo, sessão caída. Pelo GitHub saem só o resumo diário às 23h e o aviso de robô parado há mais de 36 h, porque esses precisam funcionar com o PC desligado. Os limites que o app já tem (`settings/limits`: stopDay, stopWeek, maxStake) valem aqui também: aposta registrada pelo coletor que passa de um limite gera aviso.
 
 ## Segurança
 
 O repositório é público: qualquer um pode ver o código, mas os segredos e os dados ficam fora dele.
 
 - **Segredos só em GitHub Secrets:** `CLOUDBET_API_KEY`, `FIREBASE_SERVICE_ACCOUNT`, `FIREBASE_UID`, `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`. Nunca no código, no `index.html` ou em `settings/`.
-- **No PC, segredos só no Gerenciador de Credenciais do Windows:** a chave da Cloudbet e o login do app do coletor no PC. O Lucas digita no instalador; o registro local (`cloudbet.log`) também só tem contagens.
+- **No PC, segredos só no Gerenciador de Credenciais do Windows:** a chave da Cloudbet, o login do app do coletor no PC e o token do bot do Telegram (os alertas saem do PC). O Lucas digita no instalador; o registro local (`cloudbet.log`) também só tem contagens.
 - **Logs do Actions também são públicos.** Os scripts não imprimem valores, eventos, saldos nem IDs, só contagens ("2 novas, 1 liquidada").
 - **O workflow dispara só por agenda ou à mão** (`schedule` e `workflow_dispatch`), nunca por pull request. Assim, um fork não chega aos segredos.
 - **Conta de serviço só com o necessário.** A `github-apostas` foi criada só para o GitHub, com 3 papéis: Usuário do Cloud Datastore (gravar no Firestore), Administrador do Firebase Hosting e Leitor de chaves de API (publicar o site a cada mudança na `main`). O JSON fica só no GitHub Secrets e a cópia baixada é apagada. Se vazar, revogar a chave no console e gerar outra.
@@ -143,8 +143,9 @@ Sete fases e uma reserva, cada uma útil sozinha, indo da mais segura à mais tr
 2. **Cloudbet pelo Actions.** `monitor/cloudbet.mjs`, o workflow a cada 15 min, o casamento com fichas existentes e a conversão exata para R$ pela cotação do momento da aposta. O contrato comum dos coletores nasce aqui, para as próximas casas reaproveitarem.
    - Pronto quando: uma aposta nova na Cloudbet aparece no app em até 15 min, sem duplicar ficha feita à mão ou pelo print, e vira green ou red sozinha.
    - Situação (2/dez/2026): código, workflow e testes prontos (`monitor/`, `.github/workflows/monitor.yml`). No primeiro teste, a Cloudbet recusou os servidores do GitHub (HTTP 403; de um IP do Brasil ela responde). O agendamento no Actions ficou desligado e a Cloudbet foi para o plano B: o mesmo coletor rodando no PC (`robo/instalar-cloudbet.ps1`), pelo Agendador de Tarefas do Windows a cada 15 min enquanto o PC está ligado e o Lucas logado. No PC ele entra com o login do app (as regras do Firestore valem) e, como o DNS da operadora não resolve a Cloudbet, usa um DNS público só para ela.
-3. **Alertas no Telegram.** Job de alertas no workflow, resumo das 23h, aviso de limite e aviso de robô parado.
-   - Pronto quando: o green ou red da fase 2 chega no Telegram, e o log do Actions não mostra nenhum valor.
+3. **Alertas no Telegram.** Avisos enviados pelo coletor do PC (aposta nova, green ou red, conferir, limite, saldo, sessão caída). No GitHub Actions, só o resumo das 23h e o aviso de robô parado, lendo o Firestore.
+   - Pronto quando: um green ou red da Cloudbet chega no Telegram minutos depois de liquidar, o resumo das 23h chega mesmo com o PC desligado, e o log do Actions não mostra nenhum valor.
+   - Situação (2/dez/2026): código e testes prontos (`monitor/avisos.mjs`, `monitor/resumo.mjs`, `robo/telegram.ps1`, job `alertas` em `.github/workflows/monitor.yml`). No PC, o token do bot e o número do chat ficam no Gerenciador de Credenciais (o instalador acha o chat sozinho); no GitHub, nos segredos `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`. O resumo sai às 23h03 e a checagem de coletor parado às 9h41, 15h41 e 21h41. A diferença de saldo entra com a conciliação (fase 6) e a sessão caída da Stake, com o robô (fase 4).
 4. **Robô no PC com a Stake.** Pasta `robo/` (Node e Playwright), instalador que cria a tarefa no Agendador (ao ligar o PC e a cada 30 min), modo configuração e leitor da Stake.
    - Pronto quando: com o PC ligado e sem abrir nada, uma aposta feita no celular na Stake aparece no app em até 30 min.
 5. **Duel, Weiss e as próximas casas.** O Lucas usa o modo configuração em cada casa, e o Claude Code escreve o leitor. O mesmo caminho vale para qualquer casa adicionada depois.

@@ -66,4 +66,22 @@ test('Firestore (emulador): casa, cria, liquida, apaga campo e guarda o estado s
   assert.equal((await bet('ext-cloudbet-r-2')).result, 'win');
   st = (await user.collection('monitor').doc('state').get()).data();
   assert.equal(st['cloudbet:acc1'].full, true);
+
+  // fase 3 (resumo no GitHub): configurações, fichas para conferir e o aviso de parado guardado sem mexer no resto
+  await user.collection('settings').doc('limits').set({ stopDay: 5, stopWeek: 0, maxStake: 0 });
+  await user.collection('bets').doc('m9').set({ id: 'm9', date: '2026-11-30', bookie: 'Stake', odd: 2, stake: 10, result: 'pendente', review: 'conferir' });
+  assert.deepEqual(await store.setting('limits'), { stopDay: 5, stopWeek: 0, maxStake: 0 });
+  assert.equal(await store.setting('nada'), null);
+  assert.deepEqual((await store.betsToReview()).map((b) => b.id), ['m9']);
+  await user.collection('settings').doc('monitor').set({ accounts: [account] });
+  const { main: resumo } = await import('../resumo.mjs');
+  const sent = [], logs = [];
+  const tg = { async send(t) { sent.push(t); } };
+  assert.equal(await resumo(['parado'], {}, { store, telegram: tg, log: (m) => logs.push(m), now: T0 + 40 * 3600e3 }), 0);
+  assert.equal(sent.length, 1);
+  st = (await user.collection('monitor').doc('state').get()).data();
+  assert.equal(st.parados.acc1, T0 + 40 * 3600e3);
+  assert.equal(st['cloudbet:acc1'].full, true, 'estado do coletor preservado');
+  assert.equal(await resumo(['resumo'], {}, { store, telegram: tg, log: (m) => logs.push(m), now: T0 + 3600e3 }), 0);
+  assert.match(sent[1], /1 ficha para conferir/);
 });

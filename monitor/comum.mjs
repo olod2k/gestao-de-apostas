@@ -11,7 +11,8 @@
 //
 // runCollector() faz o resto, igual para todas as casas: converte para R$ pela cotação da hora da aposta
 // (sem arredondar), casa com fichas feitas à mão ou pelo print, grava só o que mudou e guarda o que já viu
-// em users/{uid}/monitor/state.
+// em users/{uid}/monitor/state. Devolve as contagens e, em "eventos", o que mudou (para os avisos do avisos.mjs):
+//   { tipo: 'nova' | 'liquidada' | 'casada', conferir, ficha } (ficha = como ficou gravada)
 
 export const FINAL = new Set(['win', 'loss', 'halfwin', 'halfloss', 'void', 'cashout']);
 export const round2 = (v) => Math.round(v * 100) / 100;
@@ -150,7 +151,7 @@ const enc = (status, id) => (id ? status + '|' + id : status);
 const dec = (v) => { const [s, id] = String(v || '').split('|'); return { s, id: id || '' }; };
 
 export async function runCollector({ key, account, bets, balance, store, rate, state, source = 'api', now = Date.now() }) {
-  const n = { novas: 0, casadas: 0, conferir: 0, atualizadas: 0, adiadas: 0, ignoradas: 0, saldo: false };
+  const n = { novas: 0, casadas: 0, conferir: 0, atualizadas: 0, adiadas: 0, ignoradas: 0, saldo: false, eventos: [] };
   state = state || await store.state();
   const seen = Object.assign({}, (state[key] && state[key].seen) || {});
   const fixedId = (extId) => `ext-${slug(account.house)}-${String(extId).replace(/\//g, '_')}`;
@@ -222,6 +223,11 @@ export async function runCollector({ key, account, bets, balance, store, rate, s
     store.update(id, fields, remove);
     seen[b.extId] = enc(b.status, idInState);
     n.atualizadas++;
+    if (FINAL.has(b.status)) {
+      const ficha = Object.assign({}, d, fields, { id });
+      remove.forEach((k) => delete ficha[k]);
+      n.eventos.push({ tipo: 'liquidada', conferir: fields.review === 'conferir', ficha });
+    }
   }
 
   // Apostas novas: casa com ficha existente ou cria a ficha do coletor.
@@ -257,6 +263,13 @@ export async function runCollector({ key, account, bets, balance, store, rate, s
         store.update(d.id, fields, remove);
         seen[b.extId] = enc(b.status, d.id);
         n.casadas++;
+        // Ficha que o Lucas já tinha: só vira aviso se a casa liquidou agora ou se ficou para conferir.
+        const settled = FINAL.has(result) && result !== d.result;
+        if (settled || fields.review) {
+          const ficha = Object.assign({}, d, fields);
+          remove.forEach((k) => delete ficha[k]);
+          n.eventos.push({ tipo: settled ? 'liquidada' : 'casada', conferir: !!fields.review, ficha });
+        }
         continue;
       }
 
@@ -275,6 +288,7 @@ export async function runCollector({ key, account, bets, balance, store, rate, s
       store.create(bet);
       seen[b.extId] = enc(b.status, '');
       n.novas++;
+      n.eventos.push({ tipo: 'nova', conferir: !!bet.review, ficha: bet });
     }
   }
 

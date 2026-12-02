@@ -25,6 +25,10 @@ try {
     $env:FIREBASE_EMAIL = $app.Usuario
     $env:FIREBASE_PASSWORD = $app.Segredo
     $env:MONITOR_DNS = '1'
+    # Avisos no Telegram (fase 3): token e chat guardados pelo instalador. O arquivo guarda só o que falta enviar.
+    $telegram = Read-GestaoSegredo 'telegram'
+    if ($telegram) { $env:TELEGRAM_BOT_TOKEN = $telegram.Segredo; $env:TELEGRAM_CHAT_ID = $telegram.Usuario }
+    $env:MONITOR_AVISOS_ARQUIVO = Join-Path $base 'avisos-cloudbet.json'
 
     $ErrorActionPreference = 'Continue'
     $saida = & $node (Join-Path $base 'monitor\cloudbet.mjs') 2>&1 | ForEach-Object { "$_" }

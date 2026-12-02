@@ -4,6 +4,7 @@
 try { Unregister-ScheduledTask -TaskName 'GestaoApostas - Coletor Cloudbet' -Confirm:$false -ErrorAction Stop } catch { }
 Remove-GestaoSegredo 'cloudbet'
 Remove-GestaoSegredo 'app'
+Remove-GestaoSegredo 'telegram'
 $base = Join-Path $env:LOCALAPPDATA 'GestaoApostas'
 Set-Location $env:USERPROFILE
 if (Test-Path $base) { Remove-Item $base -Recurse -Force }

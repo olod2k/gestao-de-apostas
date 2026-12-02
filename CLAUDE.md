@@ -108,6 +108,7 @@ No PC do Lucas o Python está em `%LOCALAPPDATA%ProgramsPythonPython312python.ex
 ## Cuidados
 
 - Não mude nomes de campos nem caminhos do Firestore sem migração: as apostas dele já estão lá.
+- **A observação (`notes`) é só do Lucas** (pedido dele, dez/2026): nenhuma automação escreve nela, nem ao criar nem ao atualizar ficha. Isso vale para coletor, robô, skill do Smart Score, leitura por IA e qualquer casa nova. Ficha criada por automação leva `notes: ''`; ao casar ou liquidar, `notes` não entra nos campos gravados. Teste em `monitor/test/coletor.test.mjs`.
 - Datas são strings `YYYY-MM-DD` no fuso local (`todayISO()` usa a data local, não UTC).
 - Planilhas: datas do Excel são lidas como número de série (sem `cellDates`) para não perder um dia por causa do fuso.
 - Mantenha tudo num arquivo só, a menos que o Lucas peça outra estrutura.

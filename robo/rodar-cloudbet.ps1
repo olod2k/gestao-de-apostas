@@ -31,6 +31,8 @@ try {
     $env:MONITOR_AVISOS_ARQUIVO = Join-Path $base 'avisos-cloudbet.json'
 
     $ErrorActionPreference = 'Continue'
+    # O Node escreve em UTF-8; sem isto o PowerShell lê com a página de código antiga e estraga acentos e o "·".
+    try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { }
     $saida = & $node (Join-Path $base 'monitor\cloudbet.mjs') 2>&1 | ForEach-Object { "$_" }
     $codigo = $LASTEXITCODE
     if (-not $saida) { $saida = "terminou (código $codigo) sem mensagem" }

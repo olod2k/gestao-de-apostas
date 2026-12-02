@@ -50,6 +50,7 @@ Regras de gravação:
   - **Ficha casada:** ao casar com uma ficha feita à mão ou pelo print, o coletor também troca a stake dela pelo valor exato convertido.
   - **Fonte da cotação:** preços públicos da Binance (`data-api.binance.vision`, sem chave e sem custo), vela de 1 minuto do par da moeda com BRL. Se não houver par direto, passa pelo USDT. Sem cotação, a ficha entra com `review: "conferir"`.
 - **Banca:** cada conta em `settings/monitor` aponta para um `bankId`; ficha de coletor sempre leva o `bankId` da conta.
+- **Observação é só do Lucas:** nenhum coletor, robô, skill ou IA escreve em `notes`, nem ao criar nem ao atualizar a ficha. Ficha de coletor entra com a observação vazia.
 
 ## Coletores por casa
 

@@ -69,6 +69,17 @@ test('aposta nova vira ficha com a stake exata em R$, sem arredondar', async () 
   assert.equal(b.review, undefined);
 });
 
+test('observação é só do Lucas: o coletor não escreve nela, nem ao criar, nem ao casar, nem ao liquidar', async () => {
+  const st = memStore({ bets: [{ id: 'm1', date: '2026-11-30', bookie: 'Cloudbet', team1: 'Man City', team2: 'Man Utd', teams: 'Man City x Man Utd',
+    odd: 1.85, stake: 53, result: 'pendente', profit: 0, notes: 'minha nota' }] });
+  const r2 = (o = {}) => houseBet(Object.assign({ extId: 'r-2', event: 'Arsenal v Chelsea', odd: 2.1 }, o));
+  await run(st, [houseBet(), r2()]);
+  await run(st, [houseBet({ status: 'win', payout: 18.13 }), r2({ status: 'loss' })], { now: T0 + 120000 });
+  assert.equal(st.db.bets.get('m1').extId, 'r-1', 'casou com a ficha do Lucas');
+  assert.equal(st.db.bets.get('m1').notes, 'minha nota', 'a observação dele fica como está');
+  assert.equal(st.db.bets.get('ext-cloudbet-r-2').notes, '', 'ficha do coletor sem observação');
+});
+
 test('nada mudou: não regrava ficha nenhuma', async () => {
   const st = memStore();
   await run(st, [houseBet()]);

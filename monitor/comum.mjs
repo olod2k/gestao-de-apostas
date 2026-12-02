@@ -273,6 +273,7 @@ export async function runCollector({ key, account, bets, balance, store, rate, s
         continue;
       }
 
+      // notes fica vazio: a observação é só do Lucas (nenhuma automação escreve nela).
       const bet = {
         id: fixedId(b.extId), date, sport: b.sport || '', competition: b.competition || '', bookie: account.house,
         team1: ev.team1, team2: ev.team2, teams: ev.teams, market: b.market || '', tipster: '', notes: '',

@@ -127,6 +127,18 @@ export function sameEvent(ficha, ev) {
   }
   return overlap(f1 + ' ' + f2, ev.team1 + ' ' + ev.team2) >= 0.6;
 }
+// Várias fichas parecidas (ex.: várias props no mesmo jogo): fica a de odd igual e, se ainda sobrar mais de uma,
+// a de stake próxima (até 3%). Se continuar mais de uma, o coletor cria a própria ficha com "conferir".
+export function narrow(cands, odd, stake) {
+  let c = cands;
+  const sameOdd = c.filter((d) => Math.abs(Number(d.odd) - Number(odd)) < 0.005);
+  if (sameOdd.length) c = sameOdd;
+  if (c.length > 1 && stake > 0) {
+    const near = c.filter((d) => Math.abs(Number(d.stake) - stake) <= stake * 0.03);
+    if (near.length) c = near;
+  }
+  return c;
+}
 export const oddClose = (a, b) => Number(a) > 0 && Number(b) > 0 && Math.abs(Number(a) - Number(b)) / Number(b) <= 0.05;
 
 /* ------------------------------------------------------------------
@@ -228,7 +240,7 @@ export async function runCollector({ key, account, bets, balance, store, rate, s
       const stake = r ? b.stake * r : 0;
       const cashout = b.status === 'cashout' && r ? b.payout * r : undefined;
       const orig = { currency: b.currency, stake: b.stake, payout: b.payout, rate: r || null };
-      const cands = pool.filter((d) => !claimed.has(d.id) && Math.abs(dayDiff(d.date, date)) <= 1 && oddClose(d.odd, b.odd) && sameEvent(d, ev));
+      const cands = narrow(pool.filter((d) => !claimed.has(d.id) && Math.abs(dayDiff(d.date, date)) <= 1 && oddClose(d.odd, b.odd) && sameEvent(d, ev)), b.odd, stake);
 
       if (cands.length === 1) {
         const d = cands[0];
@@ -249,7 +261,7 @@ export async function runCollector({ key, account, bets, balance, store, rate, s
       }
 
       const bet = {
-        id: fixedId(b.extId), date, sport: b.sport || '', competition: '', bookie: account.house,
+        id: fixedId(b.extId), date, sport: b.sport || '', competition: b.competition || '', bookie: account.house,
         team1: ev.team1, team2: ev.team2, teams: ev.teams, market: b.market || '', tipster: '', notes: '',
         kind: 'simples', result: b.status, stake, odd: b.odd, profit: calcProfit(stake, b.odd, b.status, cashout),
         // createdAt = hora da aposta: o app usa a unidade da banca que valia naquele momento (unitValueAt).

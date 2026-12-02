@@ -82,7 +82,9 @@ test('Firestore REST + login (emuladores): regras valem, casa, cria, liquida, ap
   // o main() do PC: entra com e-mail e senha e só imprime contagens
   const logs = [];
   const client = {
-    async history() { return { bets: [{ referenceId: 'r-3', status: 'ACCEPTED', currency: 'USDT', stake: '5', price: '1.5', createTime: '2026-11-30T21:00:00Z', eventName: 'Time A v Time B', sportsKey: 'soccer', marketUrl: 'soccer.match_odds/home' }] }; },
+    async bets() { return { items: [{ betType: 'STRAIGHT', betId: 'r-3', state: 'ACCEPTED', result: 'PENDING', currency: 'USDT', stake: '5', price: '1.5', createTime: '2026-11-30T21:00:00Z', selection: { eventId: '7', marketUrl: 'soccer.match_odds/home', price: '1.5' } }], hasNext: false }; },
+    async betsByIds() { return { items: [], hasNext: false }; },
+    async event() { return { home: { name: 'Time A' }, away: { name: 'Time B' }, sport: { key: 'soccer' }, competition: { name: 'Liga' } }; },
     async currencies() { return { currencies: ['USDT'] }; },
     async balance() { return { amount: '40' }; },
   };

@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runCollector, makeRates, TransientError, calcProfit, localDate, sameEvent, splitEvent } from '../comum.mjs';
-import { mapBet, marketLabel, readHistory, main, describe, CloudbetError } from '../cloudbet.mjs';
+import { mapBet, eventInfo, marketLabel, readHistory, main, describe, CloudbetError, makeClient } from '../cloudbet.mjs';
 import { LoginError, FirestoreRestError } from '../firestore-rest.mjs';
 
 // Firestore em memória com a mesma interface do firestore.mjs.
@@ -134,12 +134,24 @@ test('casa: Lucas já marcou green na ficha e a casa ainda está pendente → ma
 
 test('duas fichas parecidas: cria a do coletor com o selo "conferir"', async () => {
   const a = { id: 'm1', date: '2026-11-30', bookie: 'Cloudbet', team1: 'Manchester City', team2: 'Manchester United', odd: 1.85, stake: 50, result: 'pendente' };
-  const st = memStore({ bets: [a, Object.assign({}, a, { id: 'm2', odd: 1.83 })] });
-  const n = await run(st, [houseBet()]);
+  const st = memStore({ bets: [a, Object.assign({}, a, { id: 'm2' })] });
+  const n = await run(st, [houseBet({ odd: 1.85 })]);
   assert.equal(n.novas, 1);
   assert.equal(n.conferir, 1);
   assert.equal(st.db.bets.get('ext-cloudbet-r-1').review, 'conferir');
   assert.equal(st.db.bets.get('m1').extId, undefined);
+});
+
+test('fichas parecidas: desempata pela odd igual e depois pela stake próxima', async () => {
+  const a = { id: 'm1', date: '2026-11-30', bookie: 'Cloudbet', team1: 'Manchester City', team2: 'Manchester United', odd: 1.85, stake: 50, result: 'pendente' };
+  let st = memStore({ bets: [a, Object.assign({}, a, { id: 'm2', odd: 1.83 })] });
+  let n = await run(st, [houseBet({ odd: 1.83 })]);
+  assert.deepEqual([n.casadas, n.novas], [1, 0]);
+  assert.equal(st.db.bets.get('m2').extId, 'r-1');
+  st = memStore({ bets: [Object.assign({}, a, { stake: 20 }), Object.assign({}, a, { id: 'm2', stake: 9.8 * 5.4321 + 0.5 })] });
+  n = await run(st, [houseBet({ odd: 1.85 })]);
+  assert.deepEqual([n.casadas, n.novas], [1, 0]);
+  assert.equal(st.db.bets.get('m2').extId, 'r-1');
 });
 
 test('não casa com outra casa, outro evento, odd longe ou data longe', async () => {
@@ -230,28 +242,48 @@ test('cotação da Binance: par direto, via USDT e par inexistente', async () =>
   await assert.rejects(() => down('USDT', T0), TransientError);
 });
 
-test('mapBet e nomes de mercado', () => {
-  const b = mapBet({ referenceId: 'abc', price: '1.652', eventId: '1', marketUrl: 'soccer.asian_handicap/away?handicap=0.5', side: 'BACK', currency: 'USDT',
-    stake: '1.1', createTime: '2026-11-30T21:15:30Z', status: 'ACCEPTED', returnAmount: '0.0', eventName: 'Manchester City v Manchester United', sportsKey: 'soccer' });
+test('mapBet (API v4) e nomes de mercado', () => {
+  const info = eventInfo({ name: 'Manchester City V Manchester United', home: { name: 'Manchester City' }, away: { name: 'Manchester United' }, sport: { key: 'soccer' }, competition: { name: 'Premier League' } });
+  assert.deepEqual(info, { event: 'Manchester City x Manchester United', team1: 'Manchester City', team2: 'Manchester United', sport: 'soccer', competition: 'Premier League' });
+  const base = { betType: 'STRAIGHT', betId: 'abc', currency: 'USDT', createTime: '2026-11-30T21:15:30Z', state: 'ACCEPTED', result: 'PENDING', price: '1.652', stake: '1.1', channel: 'WEB',
+    selection: { eventId: '1', marketUrl: 'soccer.asian_handicap/away?handicap=0.5', price: '1.652' } };
+  const b = mapBet(base, info);
+  assert.equal(b.extId, 'abc');
   assert.equal(b.status, 'pendente');
   assert.equal(b.odd, 1.652);
   assert.equal(b.stake, 1.1);
+  assert.equal(b.payout, 0);
   assert.equal(b.sport, 'Futebol');
+  assert.equal(b.competition, 'Premier League');
+  assert.equal(b.event, 'Manchester City x Manchester United');
   assert.equal(b.market, 'Handicap asiático: Manchester United (-0,5)');
+  assert.equal(b.review, undefined);
+  // winLoss é o lucro líquido; o contrato recebe o retorno bruto
+  const set = (o) => Object.assign({}, base, { state: 'COMPLETED', isSettled: true }, o);
+  assert.equal(mapBet(set({ result: 'WIN', winLoss: '0.7172' }), info).payout, 1.8172);
+  assert.equal(mapBet(set({ result: 'LOSS', winLoss: '-1.1' }), info).payout, 0);
+  assert.equal(mapBet(set({ result: 'PUSH', winLoss: '0' }), info).status, 'void');
+  const dh = mapBet(set({ result: 'PARTIAL', winLoss: '0.2' }), info);
+  assert.deepEqual([dh.status, dh.payout], ['cashout', 1.3]);
+  assert.equal(mapBet(set({ result: 'CASHED_OUT', winLoss: '-0.5' }), info).payout, 0.6);
+  assert.equal(mapBet(set({ state: 'CANCELLED', result: 'PENDING' }), info).status, 'void');
+  assert.equal(mapBet(set({ result: 'HALF_WIN' }), info).status, 'halfwin');
+  assert.equal(mapBet(Object.assign({}, base, { state: 'REJECTED' })).skip, 'recusadas');
+  assert.equal(mapBet(Object.assign({}, base, { state: 'PENDING_ACCEPTANCE' })).skip, 'aguardando aceite');
+  assert.equal(mapBet(set({ result: 'ALGO_NOVO' })).skip, 'status desconhecido');
+  assert.equal(mapBet(Object.assign({}, base, { currency: 'PLAY_EUR' })).skip, 'dinheiro de teste');
+  assert.equal(mapBet(Object.assign({}, base, { betType: 'MULTIPLE', selection: undefined, selections: [{}, {}] })).skip, 'múltiplas');
+  // sem o jogo: nome do mercado da casa quando vier, esporte pela URL e selo "conferir"
+  const p = mapBet(Object.assign({}, base, { selection: { eventId: '9', marketUrl: 'american_football.player_props_receptions_player_ou_incl_ot/over?total=4.5', price: '1.652', marketName: 'Receptions', outcomeName: 'Over 4.5' } }));
+  assert.deepEqual([p.market, p.sport, p.event, p.review], ['Receptions: Over 4.5', 'Futebol Americano', '', true]);
+  const co = mapBet({ betType: 'CASHOUT', betId: 'abc', currency: 'USDT', createTime: base.createTime, state: 'COMPLETED', result: 'CASHED_OUT', cashoutAmount: '0.8', selections: [base.selection] });
+  assert.deepEqual([co.status, co.payout, co.onlyUpdate], ['cashout', 0.8, true]);
   assert.equal(marketLabel('soccer.total_goals/over?total=2.5'), 'Total de gols: Mais de 2,5');
   assert.equal(marketLabel('soccer.match_odds/draw'), 'Resultado final: Empate');
   assert.equal(marketLabel('basketball.moneyline/home', { team1: 'Lakers', team2: 'Celtics' }), 'Vencedor: Lakers');
   assert.equal(marketLabel('soccer.total_goals/under?period=ht&total=1.5'), 'Total de gols: Menos de 1,5 (1º tempo)');
   assert.equal(marketLabel('soccer.double_chance/home_draw', { team1: 'A', team2: 'B' }), 'Dupla chance: A ou Empate');
   assert.equal(marketLabel('soccer.something_new/yes'), 'Something new: Sim');
-  assert.equal(mapBet({ status: 'WIN', currency: 'USDT', referenceId: 'x', price: '2', stake: '1', createTime: '2026-11-30T21:15:30Z' }).status, 'win');
-  assert.equal(mapBet({ status: 'PUSH', currency: 'USDT', referenceId: 'x', price: '2', stake: '1', createTime: '2026-11-30T21:15:30Z' }).status, 'void');
-  assert.equal(mapBet({ status: 'PARTIAL', currency: 'USDT', referenceId: 'x', price: '2', stake: '1', createTime: '2026-11-30T21:15:30Z' }).status, 'cashout');
-  assert.equal(mapBet({ status: 'PRICE_ABOVE_MARKET' }).skip, 'recusadas');
-  assert.equal(mapBet({ status: 'PENDING_ACCEPTANCE' }).skip, 'recusadas');
-  assert.equal(mapBet({ status: 'ALGO_NOVO' }).skip, 'status desconhecido');
-  assert.equal(mapBet({ status: 'WIN', currency: 'PLAY_EUR', referenceId: 'x', price: '2', stake: '1', createTime: '2026-11-30T21:15:30Z' }).skip, 'dinheiro de teste');
-  assert.equal(mapBet({ status: 'WIN', currency: 'USDT', referenceId: 'x', price: '2', stake: '1', createTime: '2026-11-30T21:15:30Z', side: 'LAY' }).review, true);
 });
 
 test('evento: "Man City x Man Utd" casa com "Manchester City v Manchester United", invertido também', () => {
@@ -263,32 +295,68 @@ test('evento: "Man City x Man Utd" casa com "Manchester City v Manchester United
   assert.equal(localDate(Date.parse('2026-12-01T02:30:00Z')), '2026-11-30', 'madrugada em UTC ainda é o dia anterior em Brasília');
 });
 
-// Cloudbet simulada: histórico paginado, do mais recente para o mais antigo.
-function fakeClient(all, { failWith } = {}) {
+// Cloudbet simulada (API v4): histórico paginado do mais recente para o mais antigo, só "window" apostas visíveis
+// sem filtro de data (a API mostra 90 dias), busca por ID e o jogo pelo feed.
+function fakeClient(all, { failWith, window = Infinity } = {}) {
+  const visible = all.slice(0, window);
   const c = {
-    pages: 0,
-    async history(offset) { if (failWith) throw failWith; c.pages++; return { bets: all.slice(offset, offset + 50), totalBets: String(all.length) }; },
+    pages: 0, byIds: 0, events: 0,
+    async bets(offset) { if (failWith) throw failWith; c.pages++; return { items: visible.slice(offset, offset + 50), hasNext: offset + 50 < visible.length }; },
+    async betsByIds(ids) { c.byIds++; assert.ok(ids.length <= 20); return { items: all.filter((b) => ids.includes(b.betId)), hasNext: false }; },
+    async event(id) {
+      c.events++;
+      if (id === '404') throw new CloudbetError(404);
+      return { name: `Time ${id} V Rival ${id}`, home: { name: 'Time ' + id }, away: { name: 'Rival ' + id }, sport: { key: 'soccer' }, competition: { name: 'Liga' } };
+    },
     async currencies() { return { currencies: ['PLAY_EUR', 'USDT', 'BTC'] }; },
     async balance(cur) { return { amount: cur === 'USDT' ? '77.5' : '0.001' }; },
   };
   return c;
 }
-const cb = (i, status = 'WIN') => ({ referenceId: 'id' + i, price: '1.9', marketUrl: 'soccer.match_odds/home', side: 'BACK', currency: 'USDT', stake: '10',
-  createTime: new Date(T0 - i * 3600e3).toISOString(), status, returnAmount: status === 'WIN' ? '19' : '0', eventName: `Time ${i} v Rival ${i}`, sportsKey: 'soccer' });
+const cb = (i, result = 'WIN') => ({
+  betType: 'STRAIGHT', betId: 'id' + i, betslipId: 's' + i, positionId: 'p' + i, currency: 'USDT', channel: 'WEB',
+  createTime: new Date(T0 - i * 3600e3).toISOString(), state: result === 'PENDING' ? 'ACCEPTED' : 'COMPLETED', isSettled: result !== 'PENDING', result,
+  price: '1.9', stake: '10', potentialReturnAmount: '19', ...(result === 'WIN' ? { winLoss: '9' } : result === 'LOSS' ? { winLoss: '-10' } : {}),
+  selection: { eventId: String(i), marketUrl: 'soccer.match_odds/home', price: '1.9', result },
+});
 
-test('histórico: primeira vez lê tudo; depois para cedo, mas sempre acha as pendentes antigas', async () => {
-  const all = Array.from({ length: 180 }, (_, i) => cb(i, i === 150 ? 'ACCEPTED' : 'WIN'));
+test('histórico: primeira vez lê tudo; depois para cedo e busca as pendentes antigas pelo ID', async () => {
+  const all = Array.from({ length: 180 }, (_, i) => cb(i, i === 150 ? 'PENDING' : 'WIN'));
   const c1 = fakeClient(all);
   assert.equal((await readHistory(c1, {}, false)).length, 180);
   assert.equal(c1.pages, 4);
-  const seen = Object.fromEntries(all.map((b, i) => [b.referenceId, i === 150 ? 'pendente' : 'win']));
+  const seen = Object.fromEntries(all.map((b, i) => [b.betId, i === 150 ? 'pendente' : 'win']));
   const c2 = fakeClient(all);
-  await readHistory(c2, seen, true);
-  assert.equal(c2.pages, 4, 'vai até a página da pendente (posição 150)');
-  delete seen.id150; seen.id150 = 'win';
-  const c3 = fakeClient(all);
-  await readHistory(c3, seen, true);
-  assert.equal(c3.pages, 1, 'sem pendentes: para na primeira página já vista');
+  const r2 = await readHistory(c2, seen, true);
+  assert.equal(c2.pages, 1, 'para na primeira página já vista');
+  assert.equal(c2.byIds, 1, 'a pendente da posição 150 vem pelo ID');
+  assert.ok(r2.some((b) => b.betId === 'id150'));
+  const c3 = fakeClient(all, { window: 100 });
+  const r3 = await readHistory(c3, seen, false);
+  assert.equal(c3.pages, 2);
+  assert.ok(r3.some((b) => b.betId === 'id150'), 'pendente fora dos 90 dias também');
+  seen.id150 = 'win';
+  const c4 = fakeClient(all);
+  await readHistory(c4, seen, true);
+  assert.deepEqual([c4.pages, c4.byIds], [1, 0]);
+});
+
+test('cliente da Cloudbet: endereços da API v4, espera o limite e repete uma vez no 429', async () => {
+  const urls = [];
+  let first = true;
+  const fetchFn = async (url) => {
+    urls.push(url.replace('https://sports-api.cloudbet.com/pub', ''));
+    if (url.includes('/v4/bets?limit') && first) { first = false; return { ok: false, status: 429 }; }
+    if (url.includes('markets=')) return { ok: false, status: 400 };
+    return { ok: true, status: 200, json: async () => ({ items: [], hasNext: false }) };
+  };
+  const c = makeClient('k', fetchFn, { gap: 1 });
+  await c.bets(50);
+  await c.betsByIds(['a', 'b']);
+  await c.event('77', 'soccer.match_odds');
+  assert.deepEqual(urls, ['/v4/bets?limit=50&offset=50', '/v4/bets?limit=50&offset=50', '/v4/bets?betIds=a&betIds=b',
+    '/v2/odds/events/77?markets=soccer.match_odds', '/v2/odds/events/77']);
+  await assert.rejects(makeClient('k', async () => ({ ok: false, status: 404 }), { gap: 1 }).bets(0), (e) => e instanceof CloudbetError && e.status === 404);
 });
 
 test('main: segredos faltando não falha; execução completa só imprime contagens', async () => {
@@ -296,20 +364,30 @@ test('main: segredos faltando não falha; execução completa só imprime contag
   assert.equal(await main({}, { log: (m) => logs.push(m) }), 0);
   assert.match(logs[0], /Segredos ainda não configurados/);
 
-  const all = [cb(1, 'ACCEPTED'), cb(2, 'WIN'), cb(3, 'PRICE_ABOVE_MARKET'), Object.assign(cb(4), { currency: 'PLAY_EUR' })];
+  const all = [cb(1, 'PENDING'), cb(2, 'WIN'), Object.assign(cb(3), { state: 'REJECTED' }), Object.assign(cb(4), { currency: 'PLAY_EUR' }),
+    Object.assign(cb(5), { selection: Object.assign({}, cb(5).selection, { eventId: '404' }) })];
   const st = memStore({ settings: { accounts: [ACCOUNT, Object.assign({}, ACCOUNT, { id: 'x', house: 'Stake', collector: 'robo' })] } });
   const out = [];
   const env = { CLOUDBET_API_KEY: 'k', FIREBASE_SERVICE_ACCOUNT: '{}', FIREBASE_UID: 'u' };
-  assert.equal(await main(env, { log: (m) => out.push(m), store: st, client: fakeClient(all), rate: rateFake, now: T0 }), 0);
+  const client = fakeClient(all);
+  assert.equal(await main(env, { log: (m) => out.push(m), store: st, client, rate: rateFake, now: T0 }), 0);
+  assert.equal(client.events, 3, 'um jogo por aposta nova (recusada e dinheiro de teste não consultam)');
   const text = out.join('\n');
   assert.match(text, /Primeira importação/);
-  assert.match(text, /2 novas/);
+  assert.match(text, /3 novas/);
+  assert.match(text, /1 para conferir/);
   assert.match(text, /1 ignoradas \(recusadas\)/);
   assert.match(text, /1 ignoradas \(dinheiro de teste\)/);
   assert.match(text, /saldo lido/);
   for (const secret of ['Time 1', 'Rival', 'id1', '77.5', '10', '19', 'USDT', 'acc1']) assert.ok(!text.includes(secret), 'log sem valores/eventos/IDs: ' + secret);
   assert.deepEqual(st.db.balances.get('acc1').amount, 77.5);
-  assert.equal(st.db.bets.size, 2);
+  assert.equal(st.db.bets.size, 3);
+  const b1 = st.db.bets.get('ext-cloudbet-id1');
+  assert.deepEqual([b1.team1, b1.team2, b1.competition, b1.sport, b1.result], ['Time 1', 'Rival 1', 'Liga', 'Futebol', 'pendente']);
+  assert.equal(st.db.bets.get('ext-cloudbet-id5').review, 'conferir', 'jogo não encontrado: conferir');
+  const again = fakeClient(all);
+  await main(env, { log: () => {}, store: st, client: again, rate: rateFake, now: T0 + 1000 });
+  assert.equal(again.events, 0, 'na segunda vez não consulta jogo de aposta conhecida');
 
   const out2 = [];
   await main(env, { log: (m) => out2.push(m), store: memStore({ settings: { accounts: [] } }), client: fakeClient([]) });

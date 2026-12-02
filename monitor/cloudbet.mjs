@@ -14,87 +14,78 @@ import { LoginError, FirestoreRestError, signIn, openRestStore } from './firesto
 const BASE = 'https://sports-api.cloudbet.com/pub';
 const LIMIT = 50;
 const MAX_PAGES = 200;
+const GAP_MS = 600; // a Cloudbet aceita 2 chamadas por segundo no histórico
 
 export class CloudbetError extends Error {
   constructor(status) { super('Cloudbet HTTP ' + status); this.status = status; }
 }
 
-export function makeClient(apiKey, fetchFn = globalThis.fetch) {
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// API v4 (www.cloudbet.com/api, "Trading - New"): GET /v4/bets lista as apostas do site, do celular e da API,
+// da mais nova para a mais velha, dos últimos 90 dias (sem "from"). O nome do jogo vem do feed: /v2/odds/events/{id}.
+export function makeClient(apiKey, fetchFn = globalThis.fetch, { gap = GAP_MS } = {}) {
   const headers = { 'X-API-Key': apiKey, accept: 'application/json' };
-  async function call(method, path, body) {
+  let last = 0;
+  async function call(path, retry = true) {
+    const wait = last + gap - Date.now();
+    if (wait > 0) await sleep(wait);
+    last = Date.now();
     let res;
     try {
-      res = await fetchFn(BASE + path, {
-        method,
-        headers: body ? Object.assign({ 'content-type': 'application/json' }, headers) : headers,
-        body: body ? JSON.stringify(body) : undefined,
-        signal: AbortSignal.timeout(20000),
-      });
+      res = await fetchFn(BASE + path, { method: 'GET', headers, signal: AbortSignal.timeout(20000) });
     } catch (e) {
       throw new CloudbetError(0);
     }
+    if (res.status === 429 && retry) { await sleep(gap * 3); return call(path, false); }
     if (!res.ok) throw new CloudbetError(res.status);
     return res.json();
   }
-  // O cliente de referência da Cloudbet usa GET /v4; a wiki mostra /v3 (GET e POST). Tenta nessa ordem e guarda o que respondeu.
-  const VARIANTS = [['GET', '/v4/bets/history'], ['GET', '/v3/bets/history'], ['POST', '/v3/bets/history']];
-  let variant = null;
   return {
-    async history(offset) {
-      const q = `?limit=${LIMIT}&offset=${offset}`;
-      let last;
-      for (const v of variant ? [variant] : VARIANTS) {
-        try {
-          const r = await call(v[0], v[1] + q, v[0] === 'POST' ? {} : undefined);
-          variant = v;
-          return r;
-        } catch (e) {
-          last = e;
-          if (!(e instanceof CloudbetError) || ![404, 405].includes(e.status)) throw e;
-        }
+    bets: (offset) => call(`/v4/bets?limit=${LIMIT}&offset=${offset}`),
+    betsByIds: (ids) => call('/v4/bets?' + ids.map((id) => 'betIds=' + encodeURIComponent(id)).join('&')),
+    async event(id, market) {
+      const path = `/v2/odds/events/${encodeURIComponent(id)}`;
+      try {
+        return await call(market ? `${path}?markets=${encodeURIComponent(market)}` : path);
+      } catch (e) {
+        if (e instanceof CloudbetError && e.status === 400 && market) return call(path);
+        throw e;
       }
-      throw last;
     },
-    currencies: () => call('GET', '/v1/account/currencies'),
-    balance: (currency) => call('GET', `/v1/account/currencies/${encodeURIComponent(currency)}/balance`),
+    currencies: () => call('/v1/account/currencies'),
+    balance: (currency) => call(`/v1/account/currencies/${encodeURIComponent(currency)}/balance`),
   };
 }
 
 const statusOf = (v) => String(v || '').split('|')[0];
-const isDescending = (bets) => {
-  const t = bets.map((b) => Date.parse(b.createTime)).filter(Number.isFinite);
-  for (let i = 1; i < t.length; i++) if (t[i] > t[i - 1]) return false;
-  return true;
-};
 
-// Lê o histórico da mais recente para a mais antiga. Depois da primeira importação completa, para quando
-// já achou todas as pendentes e chegou numa página só com apostas liquidadas que já tinha visto.
+// Lê da mais nova para a mais velha. Depois da primeira importação, para quando chega numa página só com apostas
+// liquidadas que já tinha visto; as pendentes que ficaram para trás (ou passaram dos 90 dias) são buscadas pelo ID.
 export async function readHistory(client, seen = {}, full = false) {
   const pending = new Set(Object.keys(seen).filter((id) => statusOf(seen[id]) === 'pendente'));
   const all = [];
-  let desc = null;
-  for (let page = 0, offset = 0; page < MAX_PAGES; page++, offset += LIMIT) {
-    const r = await client.history(offset);
-    const bets = Array.isArray(r && r.bets) ? r.bets : [];
-    all.push(...bets);
-    bets.forEach((b) => pending.delete(String(b.referenceId)));
-    const total = Number(r && r.totalBets);
-    if (bets.length < LIMIT || (Number.isFinite(total) && offset + bets.length >= total)) break;
-    if (desc === null) desc = isDescending(all);
-    if (full && desc && !pending.size && bets.every((b) => FINAL.has(statusOf(seen[String(b.referenceId)])))) break;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const r = await client.bets(all.length);
+    const items = Array.isArray(r && r.items) ? r.items : [];
+    all.push(...items);
+    items.forEach((b) => pending.delete(String(b.betId)));
+    if (!(r && r.hasNext) || !items.length) break;
+    if (full && items.every((b) => FINAL.has(statusOf(seen[String(b.betId)])))) break;
+  }
+  const ids = [...pending];
+  for (let i = 0; i < ids.length; i += 20) {
+    const r = await client.betsByIds(ids.slice(i, i + 20));
+    all.push(...(Array.isArray(r && r.items) ? r.items : []));
   }
   return all;
 }
 
-// Status da Cloudbet → resultado do app. PARTIAL (dead heat) entra como cashout com o retorno real.
-const STATUS = {
-  ACCEPTED: 'pendente', WIN: 'win', LOSS: 'loss', PUSH: 'void', HALF_WIN: 'halfwin', HALF_LOSS: 'halfloss',
-  PARTIAL: 'cashout', CASHED_OUT: 'cashout', CASHOUT: 'cashout', VOID: 'void', CANCELLED: 'void', CANCELED: 'void',
+// Resultado da Cloudbet → resultado do app. PARTIAL (dead heat) entra como cashout com o retorno real.
+const RESULT = {
+  PENDING: 'pendente', WIN: 'win', LOSS: 'loss', PUSH: 'void', HALF_WIN: 'halfwin', HALF_LOSS: 'halfloss',
+  PARTIAL: 'cashout', CASHED_OUT: 'cashout',
 };
-// Recusadas ou ainda em processamento: não viram ficha (PENDING_ACCEPTANCE é relido na próxima execução).
-const NOT_A_BET = new Set(['PENDING_ACCEPTANCE', 'INTERNAL_SERVER_ERROR', 'DUPLICATE_REQUEST', 'MALFORMED_REQUEST', 'PRICE_ABOVE_MARKET',
-  'INSUFFICIENT_FUNDS', 'STAKE_ABOVE_MAX', 'STAKE_BELOW_MIN', 'LIABILITY_LIMIT_EXCEEDED', 'MARKET_SUSPENDED', 'RESTRICTED',
-  'VERIFICATION_REQUIRED', 'REJECTED']);
 
 const SPORTS = {
   soccer: 'Futebol', basketball: 'Basquete', tennis: 'Tênis', 'american-football': 'Futebol Americano', volleyball: 'Vôlei',
@@ -104,7 +95,7 @@ const SPORTS = {
   cycling: 'Ciclismo', 'aussie-rules': 'Futebol Australiano',
 };
 const humanize = (s) => { const t = String(s || '').replace(/[_-]+/g, ' ').trim(); return t ? t[0].toUpperCase() + t.slice(1) : ''; };
-export const sportLabel = (k) => (/^esport/i.test(k || '') ? 'eSports' : SPORTS[k] || humanize(k));
+export const sportLabel = (k) => { k = String(k || '').replace(/_/g, '-'); return /^esport/i.test(k) ? 'eSports' : SPORTS[k] || humanize(k); };
 
 const MARKETS = {
   match_odds: 'Resultado final', moneyline: 'Vencedor', winner: 'Vencedor', match_winner: 'Vencedor', outright: 'Vencedor',
@@ -141,21 +132,40 @@ export function marketLabel(url, ev = {}) {
   return [label, text.trim()].filter(Boolean).join(': ') + (extra.length ? ` (${extra.join(', ')})` : '');
 }
 
-// Aposta da Cloudbet → contrato comum (comum.mjs). Devolve { skip } quando não vira ficha.
-export function mapBet(b) {
-  const status = STATUS[b.status];
-  if (!status) return { skip: NOT_A_BET.has(b.status) ? 'recusadas' : 'status desconhecido', statusName: b.status };
+// Jogo lido no feed (/v2/odds/events/{id}) → { event, team1, team2, sport, competition }, ou null.
+export function eventInfo(j) {
+  if (!j) return null;
+  const h = j.home && j.home.name, a = j.away && j.away.name;
+  const event = h && a ? `${h} x ${a}` : String(j.name || '').trim();
+  if (!event) return null;
+  const ev = splitEvent(event);
+  return { event, team1: ev.team1, team2: ev.team2, sport: (j.sport && j.sport.key) || '', competition: (j.competition && j.competition.name) || '' };
+}
+
+// Aposta da Cloudbet (API v4) → contrato comum (comum.mjs). "info" é o jogo (eventInfo), que pode faltar.
+// Devolve { skip } quando não vira ficha.
+export function mapBet(b, info = null) {
+  if (b.state === 'REJECTED') return { skip: 'recusadas' };
+  if (b.state === 'PENDING_ACCEPTANCE') return { skip: 'aguardando aceite' };
   if (/^PLAY_/i.test(b.currency || '')) return { skip: 'dinheiro de teste' };
+  const cashoutType = b.betType === 'CASHOUT';
+  if (b.betType && b.betType !== 'STRAIGHT' && !cashoutType) return { skip: 'múltiplas' };
+  const status = b.state === 'CANCELLED' ? 'void' : cashoutType ? 'cashout' : RESULT[b.result];
+  if (!status) return { skip: 'status desconhecido', statusName: `${b.state}/${b.result}` };
+  const sel = b.selection || (Array.isArray(b.selections) && b.selections.length === 1 ? b.selections[0] : null);
   const placedAt = Date.parse(b.createTime);
-  const odd = Number(b.price), stake = Number(b.stake);
-  if (!b.referenceId || !Number.isFinite(placedAt) || !(odd >= 1) || !(stake > 0)) return { skip: 'incompletas' };
-  const ev = splitEvent(b.eventName);
-  const lay = String(b.side || '').toUpperCase() === 'LAY';
+  const odd = Number(b.price || (sel && sel.price)), stake = Number(b.stake) || 0;
+  if (!b.betId || !sel || !Number.isFinite(placedAt) || !(odd >= 1) || (!cashoutType && !(stake > 0))) return { skip: 'incompletas' };
+  // winLoss é o lucro líquido (green: stake×(odd−1); red: −stake; devolvida: 0). O contrato quer o retorno bruto.
+  const payout = cashoutType ? Number(b.cashoutAmount) || 0 : 'winLoss' in b ? Number((stake + Number(b.winLoss)).toFixed(8)) : 0;
+  const ev = info ? { team1: info.team1, team2: info.team2 } : {};
+  const market = sel.marketName && sel.outcomeName ? `${sel.marketName}: ${sel.outcomeName}` : marketLabel(sel.marketUrl, ev);
   return {
-    extId: String(b.referenceId), placedAt, event: String(b.eventName || ''),
-    market: (lay ? 'Contra: ' : '') + marketLabel(b.marketUrl, ev), sport: sportLabel(b.sportsKey),
-    odd, currency: String(b.currency || '').toUpperCase(), stake, payout: Number(b.returnAmount) || 0, status,
-    review: lay || undefined,
+    extId: String(b.betId), placedAt, event: info ? info.event : '', competition: info ? info.competition : '',
+    market, sport: sportLabel((info && info.sport) || String(sel.marketUrl || '').split('.')[0]),
+    odd, currency: String(b.currency || '').toUpperCase(), stake, payout, status,
+    // Sem o nome do jogo: entra com "conferir". Registro de cashout separado só atualiza ficha que já existe.
+    review: !info || undefined, onlyUpdate: cashoutType || undefined,
   };
 }
 
@@ -231,10 +241,29 @@ export async function main(env = process.env, deps = {}) {
   const state = await store.state();
   const prev = state[stateKey] || {};
 
-  const raw = await readHistory(client, prev.seen || {}, !!prev.full);
-  const skipped = {}, unknown = new Set(), bets = [];
+  const seen = prev.seen || {};
+  const raw = await readHistory(client, seen, !!prev.full);
+  const skipped = {}, unknown = new Set(), bets = [], events = new Map(), ids = new Set();
   for (const r of raw) {
-    const m = mapBet(r);
+    const id = String(r.betId || '');
+    if (ids.has(id)) continue;
+    ids.add(id);
+    // Nome do jogo só para aposta que o coletor ainda não conhece (uma consulta por jogo).
+    const sel = r.selection || (Array.isArray(r.selections) && r.selections[0]) || null;
+    let info = null;
+    if (!seen[id] && sel && sel.eventId && r.state !== 'REJECTED' && r.state !== 'PENDING_ACCEPTANCE' && !/^PLAY_/i.test(r.currency || '')) {
+      const eid = String(sel.eventId);
+      if (!events.has(eid)) {
+        let j = null;
+        try { j = await client.event(eid, String(sel.marketUrl || '').split('/')[0]); } catch (e) {
+          if (!(e instanceof CloudbetError) || e.status === 0 || e.status === 429 || e.status >= 500) throw e;
+        }
+        events.set(eid, eventInfo(j));
+      }
+      info = events.get(eid);
+    }
+    const m = mapBet(r, info);
+    if (!m.skip && m.onlyUpdate && !seen[m.extId]) m.skip = 'cashout sem a aposta original';
     if (m.skip) { skipped[m.skip] = (skipped[m.skip] || 0) + 1; if (m.skip === 'status desconhecido') unknown.add(String(m.statusName)); }
     else bets.push(m);
   }

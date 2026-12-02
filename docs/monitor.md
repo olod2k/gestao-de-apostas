@@ -141,7 +141,7 @@ Sete fases e uma reserva, cada uma útil sozinha, indo da mais segura à mais tr
    - Pronto quando: uma ficha com `extId` e `review` aparece com o selo, e o simulador de regras nega leitura a outro usuário.
 2. **Cloudbet pelo Actions.** `monitor/cloudbet.mjs`, o workflow a cada 15 min, o casamento com fichas existentes e a conversão exata para R$ pela cotação do momento da aposta. O contrato comum dos coletores nasce aqui, para as próximas casas reaproveitarem.
    - Pronto quando: uma aposta nova na Cloudbet aparece no app em até 15 min, sem duplicar ficha feita à mão ou pelo print, e vira green ou red sozinha.
-   - Situação (dez/2026): código, workflow e testes prontos (`monitor/`, `.github/workflows/monitor.yml`); falta o primeiro teste com a chave de verdade.
+   - Situação (2/dez/2026): código, workflow e testes prontos (`monitor/`, `.github/workflows/monitor.yml`). No primeiro teste, a Cloudbet recusou os servidores do GitHub (HTTP 403; de um IP do Brasil ela responde). O agendamento no Actions ficou desligado e a Cloudbet vai para o plano B: o mesmo coletor rodando no PC. Na rede de casa, o DNS da operadora não resolve a Cloudbet, então o coletor no PC usa um DNS público.
 3. **Alertas no Telegram.** Job de alertas no workflow, resumo das 23h, aviso de limite e aviso de robô parado.
    - Pronto quando: o green ou red da fase 2 chega no Telegram, e o log do Actions não mostra nenhum valor.
 4. **Robô no PC com a Stake.** Pasta `robo/` (Node e Playwright), instalador que cria a tarefa no Agendador (ao ligar o PC e a cada 30 min), modo configuração e leitor da Stake.

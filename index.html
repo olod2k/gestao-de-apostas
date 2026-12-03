@@ -913,7 +913,7 @@
       <label class="sr-only" for="f-fresult">Resultado</label>
       <select id="f-fresult" data-cs-dots="1"><option value="">Todos os resultados</option></select>
       <label class="sr-only" for="f-fsource">Origem</label>
-      <select id="f-fsource"><option value="">Todas as origens</option><option value="__review">Para conferir</option><option value="api">API</option><option value="robo">Robô</option><option value="print">Print</option><option value="manual">Manual</option></select>
+      <select id="f-fsource"><option value="">Todas as origens</option><option value="__review">Para conferir</option><option value="api">API</option><option value="robo">Robô</option><option value="extensao">Chrome</option><option value="print">Print</option><option value="manual">Manual</option></select>
       <span class="count" id="f-count"></span>
       <button type="button" class="btn-sm" id="sel-toggle" aria-pressed="false">Selecionar</button>
     </form>
@@ -1142,7 +1142,7 @@
             <div class="field"><label for="acc-name">Nome da conta</label><input type="text" id="acc-name" placeholder="Cloudbet principal"></div>
             <div class="field"><label for="acc-bank">Banca</label><select id="acc-bank"></select></div>
             <div class="field"><label for="acc-currency">Moeda da casa</label><select id="acc-currency"><option value="BRL">BRL (real)</option><option value="USDT">USDT</option><option value="USDC">USDC</option><option value="BTC">BTC</option><option value="ETH">ETH</option><option value="USD">USD</option><option value="EUR">EUR</option></select></div>
-            <div class="field"><label for="acc-collector">Coletor</label><select id="acc-collector"><option value="api">API oficial (GitHub Actions)</option><option value="robo">Robô no PC</option><option value="print">Print do bilhete</option></select></div>
+            <div class="field"><label for="acc-collector">Coletor</label><select id="acc-collector"><option value="api">API oficial (GitHub Actions)</option><option value="robo">Robô no PC</option><option value="extensao">Extensão do Chrome (Stake)</option><option value="print">Print do bilhete</option></select></div>
             <div class="form-actions"><button type="button" class="btn-primary" id="acc-save">Salvar conta</button><button type="button" class="btn-ghost" id="acc-cancel">Cancelar</button></div>
           </form>
           <p class="status-line" id="acc-status"></p>
@@ -1425,10 +1425,10 @@ const DEFAULTS = {
 // Ordem de tentativa: o Flash lê melhor; os "Lite" respondem rápido e têm cota grátis separada (reserva quando o Flash está lotado).
 const AI_MODELS = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-flash-latest'];
 const CLOUD_KEY = { banks:'banks', limits:'limits', houses:'houses', prefs:'preferences', monitor:'monitor' };
-const MONITOR_COLLECTORS = { api:'API oficial', robo:'Robô no PC', print:'Print do bilhete' };
+const MONITOR_COLLECTORS = { api:'API oficial', robo:'Robô no PC', extensao:'Extensão do Chrome', print:'Print do bilhete' };
 // Campos opcionais que os coletores acrescentam às fichas (nenhum campo antigo muda):
 // account (nome da conta), source (api|robo|print|manual), extId (ID na casa), orig (valores na moeda da casa), review ("conferir").
-const SOURCE_LABEL = { api:'API', robo:'Robô', print:'Print', manual:'Manual' };
+const SOURCE_LABEL = { api:'API', robo:'Robô', extensao:'Chrome', print:'Print', manual:'Manual' };
 const sourceOf = (b) => SOURCE_LABEL[b.source] ? b.source : 'manual';
 const needsReview = (b) => b.review === 'conferir';
 function normalizeSettings(s){
@@ -2331,7 +2331,7 @@ function renderHistorico(){
     return;
   }
   ledger.innerHTML = `<div class="bet-row bet-head" aria-hidden="true"><span></span><span>Data</span><span>Evento</span><span>Mercado</span><span>Casa</span><span class="r">Stake</span><span class="r">Odd</span><span class="c">Resultado</span><span class="r">Lucro</span><span></span></div>` + list.slice(0, histVisible).map(b => {
-    const meta = [b.competition, b.sport, b.tipster].filter(Boolean).map(esc).join(' · ') + (b.source === 'api' || b.source === 'robo' ? `<span class="tag-src">${SOURCE_LABEL[b.source]}</span>` : '');
+    const meta = [b.competition, b.sport, b.tipster].filter(Boolean).map(esc).join(' · ') + (b.source === 'api' || b.source === 'robo' || b.source === 'extensao' ? `<span class="tag-src">${SOURCE_LABEL[b.source]}</span>` : '');
     const p = b.result === 'pendente' ? '—' : fmtU(uOf(b, b.profit));
     return `<div class="bet-row ${selMode ? 'sel-on' : ''} ${selected.has(b.id) ? 'is-sel' : ''} ${needsReview(b) ? 'has-review' : ''}" data-row="${esc(b.id)}">
       <div class="strip ${b.result}"></div>
@@ -3205,8 +3205,9 @@ $('acc-new').addEventListener('click', () => openAccForm(null));
 $('acc-cancel').addEventListener('click', () => { $('acc-form').style.display = 'none'; accEditing = null; $('acc-status').textContent = ''; });
 $('acc-house').addEventListener('input', () => {
   if(accEditing) return;
-  // sugestão: Cloudbet tem API oficial; as outras casas vão pelo robô
-  $('acc-collector').value = /cloudbet/i.test($('acc-house').value) ? 'api' : 'robo';
+  // sugestão: Cloudbet tem API oficial; a Stake vai pela extensão do Chrome (ela barra robô); as outras, pelo robô
+  const casa = $('acc-house').value;
+  $('acc-collector').value = /cloudbet/i.test(casa) ? 'api' : /stake/i.test(casa) ? 'extensao' : 'robo';
   if(!$('acc-name').dataset.touched) $('acc-name').value = $('acc-house').value.trim() ? $('acc-house').value.trim() + ' principal' : '';
 });
 $('acc-name').addEventListener('input', () => { $('acc-name').dataset.touched = '1'; });

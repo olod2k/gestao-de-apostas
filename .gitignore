@@ -7,3 +7,4 @@ tests/exp.xlsx
 __pycache__/
 !icons/*.png
 firestore-debug.log
+!robo/extensao/*.png

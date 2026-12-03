@@ -103,10 +103,11 @@ async def main():
         await pg.fill('#acc-name', 'Cloudbet principal'); await pg.select_option('#acc-currency', 'USDT', force=True); await pg.click('#acc-save'); await pg.wait_for_timeout(200)
         await pg.click('#acc-new'); await pg.fill('#acc-house', 'Stake'); await pg.fill('#acc-name', 'Cloudbet principal'); await pg.click('#acc-save'); await pg.wait_for_timeout(100)
         confere('nome de conta repetido é recusado', 'Já existe' in (await pg.text_content('#acc-status')))
+        confere('Stake sugere o coletor "Extensão do Chrome"', await pg.input_value('#acc-collector') == 'extensao')
         await pg.fill('#acc-name', 'Stake principal'); await pg.click('#acc-save'); await pg.wait_for_timeout(200)
         mon = await pg.evaluate("JSON.parse(localStorage.getItem('apostas_settings_v2')).monitor")
         print('monitor', mon)
-        confere('settings/monitor guarda as 2 contas com banca, moeda e coletor', len(mon['accounts']) == 2 and mon['accounts'][0]['currency'] == 'USDT' and mon['accounts'][0]['collector'] == 'api' and mon['accounts'][1]['collector'] == 'robo' and mon['accounts'][0]['bankId'], mon)
+        confere('settings/monitor guarda as 2 contas com banca, moeda e coletor', len(mon['accounts']) == 2 and mon['accounts'][0]['currency'] == 'USDT' and mon['accounts'][0]['collector'] == 'api' and mon['accounts'][1]['collector'] == 'extensao' and mon['accounts'][0]['bankId'], mon)
         print('contas', await pg.text_content('#acc-list'))
         # ficha vinda de um coletor, marcada para conferir
         await pg.evaluate("""() => { const b = JSON.parse(localStorage.getItem('bets')); const now = Date.now();

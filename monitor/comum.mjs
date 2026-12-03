@@ -7,6 +7,8 @@
 //   - stake e payout: na moeda da casa; payout = retorno total (0 enquanto pendente)
 //   - status: resultado no formato do app (pendente | win | loss | halfwin | halfloss | void | cashout)
 //   - review: true quando o leitor já sabe que a ficha precisa ser conferida
+//   - múltipla (robô da Stake): kind: 'multipla', event: 'Múltipla', market: "seleção (jogo) + seleção (jogo)" (igual ao
+//     app) e legs: [{ event, market }] para o casamento
 // e, se puder, o saldo: { amount, currency }.
 //
 // runCollector() faz o resto, igual para todas as casas: converte para R$ pela cotação da hora da aposta
@@ -142,6 +144,21 @@ export function narrow(cands, odd, stake) {
 }
 export const oddClose = (a, b) => Number(a) > 0 && Number(b) > 0 && Math.abs(Number(a) - Number(b)) / Number(b) <= 0.05;
 
+// Múltipla da casa × ficha existente: a ficha é múltipla (pelo tipo ou pelo texto, como vem do Pro Stake e do print)
+// ou é de um dos jogos da múltipla. A odd e a data já foram conferidas antes.
+const MULTI = /m[uú]ltipla|multiple|combinad|acumulad|parlay|accumulator|\bmulti\b/i;
+export const fichaMultipla = (f) => f.kind === 'multipla' || MULTI.test(`${f.team1 || ''} ${f.teams || ''} ${f.market || ''}`);
+export function pareceMultipla(ficha, b) {
+  return fichaMultipla(ficha) || (b.legs || []).some((l) => sameEvent(ficha, splitEvent(l.event)));
+}
+
+// Várias candidatas e a regra "mais-parecida" (robô, para não duplicar na importação): fica a de odd, stake e data
+// mais próximas; a ficha recebe o selo "conferir".
+export function maisParecida(cands, odd, stake, date) {
+  const nota = (d) => Math.abs(Number(d.odd) - odd) / odd + (stake > 0 ? Math.abs(Number(d.stake) - stake) / stake : 0) + 0.05 * Math.abs(dayDiff(d.date, date));
+  return cands.slice().sort((a, b) => nota(a) - nota(b) || (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0))[0];
+}
+
 /* ------------------------------------------------------------------
    Execução comum a todos os coletores
    ------------------------------------------------------------------ */
@@ -150,7 +167,9 @@ export const oddClose = (a, b) => Number(a) > 0 && Number(b) > 0 && Math.abs(Num
 const enc = (status, id) => (id ? status + '|' + id : status);
 const dec = (v) => { const [s, id] = String(v || '').split('|'); return { s, id: id || '' }; };
 
-export async function runCollector({ key, account, bets, balance, store, rate, state, source = 'api', now = Date.now() }) {
+// duvida: o que fazer quando várias fichas parecem ser a mesma aposta. 'nova' (padrão, Cloudbet): cria a ficha do
+// coletor com "conferir". 'mais-parecida' (robô da Stake): liga à mais parecida com "conferir", sem criar ficha.
+export async function runCollector({ key, account, bets, balance, store, rate, state, source = 'api', duvida = 'nova', now = Date.now() }) {
   const n = { novas: 0, casadas: 0, conferir: 0, atualizadas: 0, adiadas: 0, ignoradas: 0, saldo: false, eventos: [] };
   state = state || await store.state();
   const seen = Object.assign({}, (state[key] && state[key].seen) || {});
@@ -246,10 +265,17 @@ export async function runCollector({ key, account, bets, balance, store, rate, s
       const stake = r ? b.stake * r : 0;
       const cashout = b.status === 'cashout' && r ? b.payout * r : undefined;
       const orig = { currency: b.currency, stake: b.stake, payout: b.payout, rate: r || null };
-      const cands = narrow(pool.filter((d) => !claimed.has(d.id) && Math.abs(dayDiff(d.date, date)) <= 1 && oddClose(d.odd, b.odd) && sameEvent(d, ev)), b.odd, stake);
+      const multi = b.kind === 'multipla';
+      let parecidas = pool.filter((d) => !claimed.has(d.id) && Math.abs(dayDiff(d.date, date)) <= 1 && oddClose(d.odd, b.odd) &&
+        (multi ? pareceMultipla(d, b) : sameEvent(d, ev)));
+      // Múltipla: ficha que é múltipla ganha da ficha simples de um dos jogos.
+      if (multi && parecidas.some(fichaMultipla)) parecidas = parecidas.filter(fichaMultipla);
+      const cands = narrow(parecidas, b.odd, stake);
+      const emDuvida = cands.length > 1;
+      const escolhida = cands.length === 1 ? cands[0] : emDuvida && duvida === 'mais-parecida' ? maisParecida(cands, b.odd, stake, date) : null;
 
-      if (cands.length === 1) {
-        const d = cands[0];
+      if (escolhida) {
+        const d = escolhida;
         claimed.add(d.id);
         const result = b.status === 'pendente' && FINAL.has(d.result) ? d.result : b.status;
         const useStake = r ? stake : d.stake;
@@ -259,7 +285,7 @@ export async function runCollector({ key, account, bets, balance, store, rate, s
         const remove = [];
         if (result === 'cashout' && cashout !== undefined) fields.cashout = cashout;
         if (result !== 'cashout' && d.cashout !== undefined) remove.push('cashout');
-        if (!r || b.review) { fields.review = 'conferir'; n.conferir++; }
+        if (!r || b.review || emDuvida) { fields.review = 'conferir'; n.conferir++; }
         store.update(d.id, fields, remove);
         seen[b.extId] = enc(b.status, d.id);
         n.casadas++;
@@ -277,7 +303,7 @@ export async function runCollector({ key, account, bets, balance, store, rate, s
       const bet = {
         id: fixedId(b.extId), date, sport: b.sport || '', competition: b.competition || '', bookie: account.house,
         team1: ev.team1, team2: ev.team2, teams: ev.teams, market: b.market || '', tipster: '', notes: '',
-        kind: 'simples', result: b.status, stake, odd: b.odd, profit: calcProfit(stake, b.odd, b.status, cashout),
+        kind: multi ? 'multipla' : 'simples', result: b.status, stake, odd: b.odd, profit: calcProfit(stake, b.odd, b.status, cashout),
         // createdAt = hora da aposta: o app usa a unidade da banca que valia naquele momento (unitValueAt).
         createdAt: b.placedAt, updatedAt: now,
         account: account.name, source, extId: b.extId, orig,

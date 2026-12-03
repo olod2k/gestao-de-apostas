@@ -59,7 +59,8 @@ Cada casa a que você der acesso vira uma conta em `settings/monitor`, com o seu
 | Casa | Coletor | Roda onde e quando | Pega apostas feitas no celular? |
 | --- | --- | --- | --- |
 | Cloudbet | API oficial | PC, a cada 15 min enquanto ligado (a Cloudbet bloqueia servidores fora do Brasil) | Sim |
-| Stake, Duel, Weiss | Robô agendado | PC, ao ligar e a cada 30 min enquanto ligado | Sim, na próxima verificação com o PC ligado |
+| Stake | Extensão no Chrome do Lucas (a Stake barra robô) | PC, quando o Lucas clica em "Ler minhas apostas" na extensão | Sim, na próxima leitura |
+| Duel, Weiss | Robô agendado (se a casa barrar robô, extensão como a da Stake) | PC, ao ligar e a cada 30 min enquanto ligado | Sim, na próxima verificação com o PC ligado |
 | Qualquer casa nova | API, se houver; senão, robô | Actions ou PC | Sim |
 | Casa ainda sem coletor | Print do bilhete + IA | App (celular ou PC) | Sim |
 
@@ -70,7 +71,16 @@ Cada casa a que você der acesso vira uma conta em `settings/monitor`, com o seu
 - Segredos do repositório: `CLOUDBET_API_KEY`, `FIREBASE_SERVICE_ACCOUNT` (JSON da conta de serviço) e `FIREBASE_UID`.
 - Primeiro teste: os servidores do GitHub ficam fora do Brasil e a Cloudbet pode recusar essas chamadas. Se recusar, o mesmo código roda no robô do PC (abaixo), saindo da internet de casa.
 
-### Stake, Duel e Weiss: robô agendado no PC
+### Stake: extensão no Chrome do Lucas
+
+- A Stake tem um sistema anti-robô (Kasada) que reconhece navegador controlado por programa, visível ou invisível, e recusa tudo a partir daí (a página de "ip-blocked" é só a tela que ela mostra). O robô agendado não funciona nela, e disfarçar o robô para passar pelo anti-robô está fora de questão: seria burlar a proteção da casa e arriscaria a conta.
+- Por isso a Stake é lida por uma extensão no Chrome do próprio Lucas (`robo/extensao`). A stake.com monta a página "Minhas apostas" no servidor e deixa no HTML as respostas que buscou (`<script data-sveltekit-fetched>`). A extensão só copia dali as listas de apostas esportivas e o saldo; não faz nenhum pedido à Stake, não clica e não muda a página.
+- O botão da extensão "Ler minhas apostas da Stake" abre as em aberto e depois as encerradas (20 por página; se todas forem novas, ela oferece ler a página seguinte). Abrir essas páginas à mão também funciona.
+- A extensão passa o que leu a um programa do PC (native messaging do Chrome, `monitor/stake.mjs`), que grava no Firestore com o login do app, pelo mesmo `runCollector` da Cloudbet, e manda os avisos no Telegram.
+- Na primeira leitura nada é gravado: a extensão mostra a simulação (fichas `imp_` reconhecidas, fichas novas, "conferir") e o Lucas confirma.
+- Limite: uma aposta feita no celular só entra quando o Lucas abre a extensão no PC. Não existe "Stake parada" no resumo, porque a leitura depende dele.
+
+### Duel e Weiss: robô agendado no PC
 
 - Programa em Node com Playwright, na pasta `robo/` do repositório. Um instalador cria a tarefa no Agendador de Tarefas do Windows: roda quando o PC liga e a cada 30 min enquanto ele estiver ligado. O Lucas não precisa abrir o Chrome nem os sites.
 - Usa um navegador próprio, invisível e separado do Chrome do Lucas, com as sessões das casas salvas no PC. Entra em uma casa por vez, abre o histórico e o saldo e lê as respostas que o site recebe (na Stake, as do endpoint GraphQL `/_api/graphql`). Grava no Firestore só o que mudou.
@@ -91,7 +101,7 @@ Todo coletor segue o mesmo contrato: recebe os dados da casa e devolve apostas n
 
 1. No app, em Banca e dados → Contas monitoradas → Adicionar: casa, nome da conta, banca e moeda.
 2. Se a casa tem API oficial de apostas: gerar a chave na casa e salvar como segredo no GitHub (`<CASA>_API_KEY`). O Claude Code escreve o coletor no mesmo padrão do da Cloudbet.
-3. Se não tem: rodar o robô em modo configuração para essa casa, entrar uma vez, abrir o histórico e fazer uma aposta. O arquivo vai para o Claude Code, que escreve o leitor e acrescenta a casa à lista do robô.
+3. Se não tem: rodar o robô em modo configuração para essa casa, entrar uma vez, abrir o histórico e fazer uma aposta. O arquivo vai para o Claude Code, que escreve o leitor e acrescenta a casa à lista do robô. Se a casa barrar robô, como a Stake, o caminho é uma extensão no Chrome, como a da Stake.
 4. Até o coletor ficar pronto, as apostas dessa casa entram pelo print.
 
 **Importa o passado:** na primeira verificação de cada casa, o coletor lê todo o histórico que a casa mostrar e cria as fichas que faltam no app. O casamento evita duplicar o que já foi registrado à mão; fichas em dúvida ficam com o selo "conferir". Assim, casas que ainda não estão no histórico entram completas de uma vez.
@@ -117,6 +127,7 @@ O repositório é público: qualquer um pode ver o código, mas os segredos e os
 - **App Check:** se a exigência for aplicada no Firestore, o robô para de gravar. A exigência fica só no AI Logic.
 - **A chave de Trading da Cloudbet também permite apostar.** O coletor usa só os endpoints de leitura (histórico, status e saldo). Só o módulo opcional de apostas automáticas usa o de apostar.
 - **Sessões e senhas das casas ficam só no PC.** As sessões ficam na pasta de perfil do robô; as senhas, se o Lucas quiser salvar, no Gerenciador de Credenciais do Windows. Nada disso vai para o repositório, o Firestore ou o GitHub.
+- **Extensão da Stake só lê.** Ela não tem acesso a sites (sem `host_permissions`), a política dela bloqueia qualquer conexão (`connect-src 'none'`) e o leitor só roda em `stake.com/*my-bets/sports*`. Não guarda senha nem sessão: usa o login que já está no Chrome. Só ela (ID fixo pela chave do manifest) pode chamar o programa do PC.
 
 ## Orçamento das cotas gratuitas
 
@@ -146,9 +157,11 @@ Sete fases e uma reserva, cada uma útil sozinha, indo da mais segura à mais tr
    - Situação (2/dez/2026): código, workflow e testes prontos (`monitor/`, `.github/workflows/monitor.yml`). No primeiro teste, a Cloudbet recusou os servidores do GitHub (HTTP 403; de um IP do Brasil ela responde). O agendamento no Actions ficou desligado e a Cloudbet foi para o plano B: o mesmo coletor rodando no PC (`robo/instalar-cloudbet.ps1`), pelo Agendador de Tarefas do Windows a cada 15 min enquanto o PC está ligado e o Lucas logado. No PC ele entra com o login do app (as regras do Firestore valem) e, como o DNS da operadora não resolve a Cloudbet, usa um DNS público só para ela.
 3. **Alertas no Telegram.** Avisos enviados pelo coletor do PC (aposta nova, green ou red, conferir, limite, saldo, sessão caída). No GitHub Actions, só o resumo das 23h e o aviso de robô parado, lendo o Firestore.
    - Pronto quando: um green ou red da Cloudbet chega no Telegram minutos depois de liquidar, o resumo das 23h chega mesmo com o PC desligado, e o log do Actions não mostra nenhum valor.
-   - Situação (2/dez/2026): código e testes prontos (`monitor/avisos.mjs`, `monitor/resumo.mjs`, `robo/telegram.ps1`, job `alertas` em `.github/workflows/monitor.yml`). No PC, o token do bot e o número do chat ficam no Gerenciador de Credenciais (o instalador acha o chat sozinho); no GitHub, nos segredos `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`. O resumo sai às 23h03 e a checagem de coletor parado às 9h41, 15h41 e 21h41. A diferença de saldo entra com a conciliação (fase 6) e a sessão caída da Stake, com o robô (fase 4).
-4. **Robô no PC com a Stake.** Pasta `robo/` (Node e Playwright), instalador que cria a tarefa no Agendador (ao ligar o PC e a cada 30 min), modo configuração e leitor da Stake.
-   - Pronto quando: com o PC ligado e sem abrir nada, uma aposta feita no celular na Stake aparece no app em até 30 min.
+   - Situação (2/dez/2026): código e testes prontos (`monitor/avisos.mjs`, `monitor/resumo.mjs`, `robo/telegram.ps1`, job `alertas` em `.github/workflows/monitor.yml`). No PC, o token do bot e o número do chat ficam no Gerenciador de Credenciais (o instalador acha o chat sozinho); no GitHub, nos segredos `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`. O resumo sai às 23h03 e a checagem de coletor parado às 9h41, 15h41 e 21h41. A diferença de saldo entra com a conciliação (fase 6). Na Stake não há sessão de robô para cair: a extensão usa o login do próprio Chrome.
+4. **Stake.** Plano original: robô no PC (Node e Playwright) a cada 30 min. Trocado pela extensão no Chrome, porque a Stake barra navegador controlado por programa.
+   - Pronto quando: uma aposta feita no celular na Stake aparece no app na próxima vez que o Lucas clicar em "Ler minhas apostas" no Chrome do PC, sem duplicar as fichas `imp_`.
+   - Situação (2/dez/2026): extensão (`robo/extensao`), programa do PC (`monitor/stake.mjs`, `monitor/stake-leitor.mjs`), instalador (`robo/instalar-stake.ps1`) e testes prontos. O caminho todo (página, extensão, programa do PC, simulação, gravar) foi testado num Edge de teste com uma página falsa e banco falso. Falta o primeiro uso real com a conta do Lucas.
+   - Descoberto no caminho: a Stake recusa navegador controlado (invisível ou visível, com ou sem o WARP), e o captcha do login também. O WARP não muda o país (a Cloudflare continua vendo BR) e não é preciso para a Stake.
 5. **Duel, Weiss e as próximas casas.** O Lucas usa o modo configuração em cada casa, e o Claude Code escreve o leitor. O mesmo caminho vale para qualquer casa adicionada depois.
    - Pronto quando: o teste da fase 4 passa em cada casa nova.
 6. **Conciliação de saldo.** Comparação da variação de saldo por conta, com alerta.
@@ -205,7 +218,9 @@ Nenhum risco abaixo gera custo; o pior caso é uma fonte parar de chegar até o 
 | A sessão cai ou a casa pede código ou captcha | aviso de sessão caída no Telegram | entrar uma vez pelo modo configuração |
 | O robô para (PC não ligou, tarefa desativada, senha do Windows mudou) | aviso de robô parado há mais de 36 h | conferir a tarefa no Agendador; ligar a reserva da fase 8 |
 | O casamento liga a ficha errada | odd ou stake diferente na ficha | só casa sozinho quando há uma candidata; senão, selo "conferir" |
+| A casa barra navegador controlado por programa (anti-robô, como a Stake) | o site recusa o robô, o captcha não carrega | extensão no Chrome do Lucas, que só lê a página que ele mesmo abre (fase 4) |
+| A Stake deixa de mandar as apostas no HTML da página | a extensão diz "Não achei apostas nesta página" com detalhes técnicos | o Claude Code ajusta a extensão (ler a lista na tela); enquanto isso, print |
 | Termos de uso das casas sobre automação | aviso ou limitação na conta | o robô só lê histórico e saldo, nunca aposta, verifica no máximo a cada 30 min, uma casa por vez, da internet de casa |
 | A faixa gratuita do Gemini muda | a leitura de print falha | o app já tenta os modelos reservas (`AI_MODELS`), e colar a linha de outra IA continua funcionando |
 
-**Em aberto:** qual endereço da Stake é usado (stake.com ou stake.bet.br) e os endereços exatos da Duel e da Weiss, para o robô acessar só esses sites.
+**Em aberto:** os endereços exatos da Duel e da Weiss, para o robô acessar só esses sites, e se elas também barram robô. A Stake é a stake.com, com saldo em reais.

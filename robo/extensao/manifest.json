@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "Gestão de Apostas - Leitor da Stake",
+  "short_name": "Leitor da Stake",
+  "version": "1.0.0",
+  "description": "Lê as suas apostas esportivas na página Minhas apostas da stake.com e manda para o app Gestão de Apostas. Só lê: não faz nenhum pedido à Stake.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA9mIDrN7b81YAfGavZ4ymNhr2X50E3sbWCIPgQAlFDAu+wFhGvA7Z8Q/IeNODBCtXUUcbms191DQ4IK2531nY2faK0ggpefaqbG0VYqKZHpjeyY6lCNuWwLhegtDcnXBpVdgoyST9CRhcU7Lz0ZchFFNjnR9XTpGoDbxGd9xckMzq8XL8GVE0iCO7lyNqpxJfL/kEX+WomFhaw8JtomJyb7w6jR++PiCCQpuXtv62Cc2CqSzri/3Dnhrz05WNXsQplygBpsxC1IxzvQZi80SP1DGfTR1byu5gOUxPq/7uWs3SjGOvkAhURIwT1q0EobSd3d5B3/M+XRKoVfnjXLTWjQIDAQAB",
+  "minimum_chrome_version": "116",
+  "permissions": ["nativeMessaging", "storage"],
+  "content_scripts": [
+    {
+      "matches": ["https://stake.com/*my-bets/sports*"],
+      "js": ["leitor.js"],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ],
+  "background": { "service_worker": "fundo.js" },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Ler minhas apostas da Stake",
+    "default_icon": { "32": "icone-32.png", "192": "icone-192.png" }
+  },
+  "icons": { "32": "icone-32.png", "192": "icone-192.png" },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'"
+  }
+}

@@ -1,5 +1,5 @@
 // Parte de fundo da extensão: recebe o que os leitores acharam nas páginas das casas (leitor.js na Stake, duel.js na
-// Duel, weiss.js na Weiss) e passa ao programa do PC (native messaging "br.gestaoapostas.stake", instalado pelo
+// Duel, weiss.js na Weiss e na Betrebels) e passa ao programa do PC (native messaging "br.gestaoapostas.stake", instalado pelo
 // robo/instalar-stake.ps1), que grava no app. A política da extensão (manifest.json) proíbe qualquer conexão de rede:
 // daqui nada vai para as casas nem para a internet.
 //
@@ -7,7 +7,7 @@
 // 22h45 (antes do resumo das 23h no Telegram). Abre as páginas de apostas das casas numa janela minimizada, sem pegar o
 // foco, espera os leitores mandarem o que a página recebeu e fecha a janela. É o próprio Chrome do Lucas, com o login
 // dele, abrindo a página como ele abriria: nenhum robô, nenhum disfarce.
-// Além disso, quando o Lucas abre "Minhas apostas" de uma casa, o que a página mostra é lido na hora: na Duel e na Weiss,
+// Além disso, quando o Lucas abre "Minhas apostas" de uma casa, o que a página mostra é lido na hora: na Duel, na Weiss e na Betrebels,
 // pelo que a página recebe; na Stake, pelo HTML quando a página carrega inteira ou, se ele chegou pelo menu do site (a
 // página não recarrega e o HTML não traz as apostas), por uma leitura só da Stake na janela minimizada.
 // Na primeira vez de cada casa nada é gravado (simulação); ele confirma no botão da extensão.
@@ -41,6 +41,14 @@ const CASAS = {
     abrir: 'https://weiss.bet/pt-br/sport/betHistory#ler-apostas',
     semApostas: 'Não achei a lista de apostas da Weiss. Você está logado na Weiss neste Chrome?',
     semLogin: 'Você não está logado na Weiss neste Chrome. Entre uma vez na weiss.bet neste Chrome (pelo Google, como sempre; ela lembra) e pronto.',
+  },
+  // Betrebels: mesma parte de esportes da Weiss (Altenar). O "Bet History" do menu da conta abre um endereço antigo
+  // que não funciona mais; o histórico de verdade é este, dentro de Esportes.
+  betrebels: {
+    nome: 'Betrebels', origem: /^https:\/\/(www\.)?betrebels\.com\//, mensagem: 'betrebels-pagina',
+    abrir: 'https://www.betrebels.com/sports?page=betHistory#ler-apostas',
+    semApostas: 'Não achei a lista de apostas da Betrebels. Você está logado na Betrebels neste Chrome?',
+    semLogin: 'Você não está logado na Betrebels neste Chrome. Entre uma vez na betrebels.com neste Chrome (ela lembra) e pronto.',
   },
 };
 const TODAS = Object.keys(CASAS);

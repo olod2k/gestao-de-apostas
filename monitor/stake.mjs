@@ -11,7 +11,7 @@
 // resposta:
 //   { tipo: 'ping' }                                                       → { ok, versao }
 //   { tipo: 'apostas', casa?, paginas: [{ pagina, respostas }], confirmar? } → { ok, contagens..., ensaio?, plano? } ou { ok: false, erro }
-// casa = 'stake' (padrão), 'duel' ou 'weiss'. Na primeira vez (a conta ainda não tem estado no monitor) nada é gravado: a resposta
+// casa = 'stake' (padrão), 'duel', 'weiss' ou 'betrebels'. Na primeira vez (a conta ainda não tem estado no monitor) nada é gravado: a resposta
 // traz a simulação ("plano") e o Lucas confirma no botão da extensão, que manda as mesmas páginas de novo com
 // confirmar: true. Casa sem conta em Contas monitoradas: a simulação mostra a conta que vai ser criada (banca das outras
 // contas monitoradas, moeda da casa), e ela é criada ao confirmar.
@@ -31,16 +31,19 @@ import { lerApostasDuel } from './duel-leitor.mjs';
 import { lerApostasWeiss } from './weiss-leitor.mjs';
 import { acharConta, contaNova, soLeitura, linhasDoPlano } from './leitura.mjs';
 
-export const VERSAO = 2;
+export const VERSAO = 3; // 3 = lê também a Betrebels
 export const HOST = 'br.gestaoapostas.stake';
 const MAX_MENSAGEM = 32 * 1024 * 1024;
 const POR_PAGINA = 20; // a Stake mostra 20 apostas encerradas por página
 
 // Casas lidas pela extensão. moeda = moeda da conta criada sozinha (a de cada aposta vem da própria aposta).
 export const CASAS = {
-  stake: { nome: 'Stake', re: /stake/i, ler: lerApostasStake, moeda: 'BRL', trava: 'stake.trava', avisos: 'avisos-stake.json' },
+  // "MyStake" é outra casa: a Stake é a conta cujo nome tem "stake" sem "my" logo antes.
+  stake: { nome: 'Stake', re: /^(?!.*my\s*stake).*stake/i, ler: lerApostasStake, moeda: 'BRL', trava: 'stake.trava', avisos: 'avisos-stake.json' },
   duel: { nome: 'Duel', re: /duel/i, ler: lerApostasDuel, moeda: 'USD', trava: 'duel.trava', avisos: 'avisos-duel.json' },
   weiss: { nome: 'Weiss', re: /weiss/i, ler: lerApostasWeiss, moeda: 'USDT', trava: 'weiss.trava', avisos: 'avisos-weiss.json' },
+  // Betrebels: mesma parte de esportes da Weiss (Altenar), mesmo leitor; conta em reais.
+  betrebels: { nome: 'Betrebels', re: /bet\s*rebels/i, ler: lerApostasWeiss, moeda: 'BRL', trava: 'betrebels.trava', avisos: 'avisos-betrebels.json' },
 };
 
 export const pastaBase = (env = process.env) => env.MONITOR_PASTA || path.join(env.LOCALAPPDATA || '.', 'GestaoApostas');
@@ -176,7 +179,7 @@ export async function receberApostas(msg, env = process.env, deps = {}) {
       // Duel: a lista "All" diz quantas apostas a casa tem; se for mais do que chegou, rolar a lista traz as outras.
       maisAntigas = leitura.total > leitura.lidas;
     } else {
-      // Weiss: a Altenar diz se a página da lista é a última.
+      // Weiss e Betrebels: a Altenar diz se a página da lista é a última.
       maisAntigas = !!leitura.maisPaginas;
     }
     const ensaio = !state[key] && !msg.confirmar;

@@ -1,6 +1,7 @@
-// Leitor da Weiss, parte isolada (extensão do Gestão de Apostas, fase 5 do docs/monitor.md).
-// Roda em weiss.bet num mundo separado do site. Recebe do weiss-pagina.js as respostas de "Minhas apostas" que a
-// página recebeu e entrega ao fundo.js, que passa ao programa do PC.
+// Leitor da Weiss e da Betrebels, parte isolada (extensão do Gestão de Apostas, fase 5 do docs/monitor.md).
+// As duas casas usam a parte de esportes da Altenar, com o mesmo histórico de apostas. Roda em weiss.bet e em
+// betrebels.com num mundo separado do site. Recebe do weiss-pagina.js as respostas de "Minhas apostas" que a página
+// recebeu e entrega ao fundo.js, que passa ao programa do PC. A casa vem do endereço da página.
 // Quando a leitura começa pelo botão da extensão (endereço com #ler-apostas), a página abre "Minhas apostas" na última
 // aba usada (a Weiss lembra), e clicar na aba que já está aberta não faz nada. Para virem as duas listas, este leitor
 // clica nas abas da própria lista: primeiro "Processado" (liquidadas), depois "Aberto" (em aberto). São os únicos
@@ -12,6 +13,7 @@
   const RESPOSTA = /^https:\/\/[a-z0-9-]+\.biahosted\.com\/api\/(WidgetReports\/(widgetBetHistory|WidgetGetBetDetails)|widget\/(GetClickableSportMenu|GetTopSportMenu))(\?|$)/i;
   const HISTORICO = /\/widgetBetHistory/i;
   const MENU = /\/(GetClickableSportMenu|GetTopSportMenu)/i;
+  const casa = /(^|\.)betrebels\.com$/.test(location.hostname) ? 'betrebels' : 'weiss';
   const automatico = location.hash === '#ler-apostas';
   const recebidas = [];
   let menu = null, listas = 0, passo = 0, espera = null, enviou = false, procurando = false, aposClique = null;
@@ -48,8 +50,8 @@
     if (!respostas.length) motivo = 'nada';
     enviou = true;
     chrome.runtime.sendMessage({
-      tipo: 'weiss-pagina',
-      pagina: 'weiss:' + (passo ? 'processadas' : 'abertas'),
+      tipo: casa + '-pagina',
+      pagina: casa + ':' + (passo ? 'processadas' : 'abertas'),
       respostas: respostas.length && menu ? [menu, ...respostas] : respostas,
       diag: { motivo, respostas: respostas.length, listas, menu: !!menu, cliques: passo, vis: document.visibilityState },
     }).catch(() => { /* extensão recarregada no meio: a próxima leitura pega de novo */ });
@@ -99,8 +101,13 @@
   }
 
   // Sem login na Weiss neste Chrome: o histórico não abre (fica a página de esportes) e o topo mostra "Entrar" em vez
-  // de "Depósito". Avisa logo, para a extensão dizer isso.
+  // de "Depósito". Na Betrebels, logado o topo mostra o saldo (#UserBalance, com número). Avisa logo, para a extensão
+  // dizer isso.
   function semLogin() {
+    if (casa === 'betrebels') {
+      const saldo = document.querySelector('#UserBalance');
+      return !(saldo && /\d/.test(saldo.textContent || '')) && !!document.querySelector('.btnLogin, a.btnLogin');
+    }
     if (document.querySelector('a[href*="/cashier/deposit"]')) return false;
     return [...document.querySelectorAll('button, a')].some((e) => /^(Entrar|Login|Log in|Sign in)$/i.test((e.textContent || '').trim()));
   }
@@ -110,7 +117,7 @@
     if (sem && seguidas >= 1) { // duas olhadas seguidas: não é só a página carregando
       enviou = true;
       clearTimeout(espera);
-      chrome.runtime.sendMessage({ tipo: 'weiss-pagina', pagina: 'weiss:abertas', respostas: [], semLogin: true,
+      chrome.runtime.sendMessage({ tipo: casa + '-pagina', pagina: casa + ':abertas', respostas: [], semLogin: true,
         diag: { motivo: 'sem-login', respostas: 0, listas, menu: !!menu, cliques: passo, vis: document.visibilityState } }).catch(() => {});
       return;
     }

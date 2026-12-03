@@ -130,7 +130,7 @@ test('fundo: ao abrir o Chrome e de 3 em 3 h pula se acabou de ler tudo; às 22h
   r.ev.alarme.disparar({ name: 'leitura-22h45' });
   await esperar();
   assert.equal(r.janelas.length, 1);
-  assert.deepEqual(r.janelas[0].o, { url: ['https://stake.com/pt/my-bets/sports', 'https://duel.com/sports?bt-path=%2Fbets#ler-apostas', 'https://weiss.bet/pt-br/sport/betHistory#ler-apostas'], focused: false, state: 'minimized' });
+  assert.deepEqual(r.janelas[0].o, { url: ['https://stake.com/pt/my-bets/sports', 'https://duel.com/sports?bt-path=%2Fbets#ler-apostas', 'https://weiss.bet/pt-br/sport/betHistory#ler-apostas', 'https://www.betrebels.com/sports?page=betHistory#ler-apostas'], focused: false, state: 'minimized' });
   const amanha = r.alarmes['leitura-22h45'].scheduledTime;
   assert.equal(amanha, as22h45(Date.now() + 60000), 'próxima: 22h45 depois desta');
   assert.ok(amanha - Date.now() > 60000);
@@ -214,7 +214,7 @@ test('fundo: leitura sozinha abre as três casas numa janela minimizada, fecha c
   assert.equal(r.janelas.length, 1);
   const j = r.janelas[0];
   assert.deepEqual(j.o, {
-    url: ['https://stake.com/pt/my-bets/sports', 'https://duel.com/sports?bt-path=%2Fbets#ler-apostas', 'https://weiss.bet/pt-br/sport/betHistory#ler-apostas'],
+    url: ['https://stake.com/pt/my-bets/sports', 'https://duel.com/sports?bt-path=%2Fbets#ler-apostas', 'https://weiss.bet/pt-br/sport/betHistory#ler-apostas', 'https://www.betrebels.com/sports?page=betHistory#ler-apostas'],
     focused: false, state: 'minimized',
   }, 'só as páginas de apostas, sem tirar o Lucas do que ele está fazendo');
   assert.deepEqual(r.janelasMudadas, [[j.id, 'minimized']], 'nasceu normal: minimiza de novo');
@@ -247,10 +247,15 @@ test('fundo: leitura sozinha abre as três casas numa janela minimizada, fecha c
   await esperar();
   assert.equal(r.nativas.length, 2);
 
-  // Weiss responde por último: a janela fecha
-  daPagina(r, weiss, 'https://weiss.bet/pt-br/sport/betHistory#ler-apostas', { tipo: 'weiss-pagina', pagina: 'weiss:processadas', respostas: [{ c: 1 }] });
+  // Betrebels (mesmo leitor da Weiss, endereço www) responde; depois a Weiss, por último: a janela fecha
+  const betrebels = j.tabs[3].id;
+  daPagina(r, betrebels, 'https://www.betrebels.com/sports?page=betHistory#ler-apostas', { tipo: 'betrebels-pagina', pagina: 'betrebels:processadas', respostas: [{ d: 1 }] });
   await esperar();
-  assert.deepEqual(r.nativas.map((m) => [m.casa, m.confirmar]), [['stake', false], ['stake', false], ['weiss', false]]);
+  assert.equal(r.nativas.at(-1).casa, 'betrebels');
+  assert.deepEqual(r.janelasFechadas, []);
+  daPagina(r, weiss,'https://weiss.bet/pt-br/sport/betHistory#ler-apostas', { tipo: 'weiss-pagina', pagina: 'weiss:processadas', respostas: [{ c: 1 }] });
+  await esperar();
+  assert.deepEqual(r.nativas.map((m) => [m.casa, m.confirmar]), [['stake', false], ['stake', false], ['betrebels', false], ['weiss', false]]);
   assert.deepEqual(r.janelasFechadas, [j.id]);
   assert.equal(r.alarmes['fim-leitura'], undefined);
   assert.equal(r.selo, '?', 'simulação da Stake esperando confirmação');

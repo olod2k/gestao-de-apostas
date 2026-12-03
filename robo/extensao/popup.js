@@ -8,11 +8,13 @@ const COMO = {
   stake: 'Minhas apostas na stake.com (em aberto e depois encerradas).',
   duel: 'My Bets na duel.com/sports, todas (o filtro "All"). Para incluir apostas mais antigas, abra só a Duel e role a lista até o fim.',
   weiss: 'Minhas apostas na weiss.bet (Processado e Aberto, últimos 10 dias). Para apostas mais antigas, abra só a Weiss e mude a data inicial na própria lista; para o mercado entrar na ficha, abra a aposta na lista.',
+  betrebels: 'My Bets na betrebels.com/sports (Settled e Open, últimos dias). Para apostas mais antigas, abra só a Betrebels e mude a data na própria lista; para o mercado entrar na ficha, abra a aposta na lista.',
 };
 const DICA_MAIS = {
   stake: 'Se quiser incluir mais apostas antigas antes de gravar, use "Ler apostas mais antigas"; elas entram nesta mesma simulação.',
   duel: 'Se quiser incluir mais apostas antigas antes de gravar, role a lista da Duel até o fim; elas entram nesta mesma simulação.',
   weiss: 'Se quiser incluir mais apostas antigas antes de gravar, mude a data inicial na lista da Weiss (e passe as páginas); elas entram nesta mesma simulação. Aposta aberta na lista leva o mercado junto.',
+  betrebels: 'Se quiser incluir mais apostas antigas antes de gravar, mude a data na lista da Betrebels (e passe as páginas); elas entram nesta mesma simulação. Aposta aberta na lista leva o mercado junto.',
 };
 
 // Como a leitura começou (fundo.js): só aparece quando não foi um botão.
@@ -29,7 +31,7 @@ function quando(em) {
 }
 function nomePagina(casa, p) {
   if (casa === 'duel') return /todas/.test(p || '') ? 'todas as apostas' : 'em aberto';
-  if (casa === 'weiss') return /processadas/.test(p || '') ? 'em aberto e processadas' : 'em aberto';
+  if (casa === 'weiss' || casa === 'betrebels') return /processadas/.test(p || '') ? 'em aberto e liquidadas' : 'em aberto';
   const m = /[?&]page=(\d+)/.exec(p || '');
   if (/\/settled/.test(p || '')) return 'encerradas' + (m ? `, página ${Number(m[1]) + 1}` : '');
   return 'em aberto';
@@ -71,8 +73,9 @@ function mostrar(casa, el, { nome, ultimo, pendentes }) {
   const mais = casa === 'stake' && r.ok && (r.maisAntigas || (r.ensaio && pendentes));
   q('mais').hidden = !mais;
   if (casa === 'duel' && r.ok && r.maisAntigas) q('resumo').textContent += ' · Há apostas mais antigas: role a lista da Duel até o fim para lê-las.';
-  if (casa === 'weiss' && r.ok && r.maisAntigas) q('resumo').textContent += ' · A lista da Weiss tem mais páginas: passe para a próxima na própria lista para lê-las.';
-  if (casa === 'weiss' && r.ok && r.semMercado) q('resumo').textContent += ` · ${plural(r.semMercado, 'aposta ainda sem mercado', 'apostas ainda sem mercado')}: abra-as na lista da Weiss para o mercado entrar na ficha.`;
+  const altenar = casa === 'weiss' || casa === 'betrebels';
+  if (altenar && r.ok && r.maisAntigas) q('resumo').textContent += ` · A lista da ${nome} tem mais páginas: passe para a próxima na própria lista para lê-las.`;
+  if (altenar && r.ok && r.semMercado) q('resumo').textContent += ` · ${plural(r.semMercado, 'aposta ainda sem mercado', 'apostas ainda sem mercado')}: abra-as na lista da ${nome} para o mercado entrar na ficha.`;
 
   if (r.ok && r.ensaio && pendentes) {
     q('simulacao').hidden = false;
@@ -173,7 +176,7 @@ $('auto').addEventListener('change', async () => {
 
 atualizar();
 pedir('programa').then((r) => {
-  // A versão 2 do programa é a que lê a Duel e a Weiss; a 1 (fase 4) só entende a Stake.
-  if (r && r.ok && !(Number(r.versao) >= 2)) $('programa').textContent = 'Programa do PC desatualizado: rode o instalador (instalar-stake.ps1) de novo antes de ler a Duel ou a Weiss.';
+  // A versão 3 do programa é a que lê a Betrebels; a 2 lê Stake, Duel e Weiss; a 1 (fase 4) só entende a Stake.
+  if (r && r.ok && !(Number(r.versao) >= 3)) $('programa').textContent = 'Programa do PC desatualizado: rode o instalador (instalar-stake.ps1) de novo para ler as casas novas.';
   else $('programa').textContent = r && r.ok ? 'Programa do PC: funcionando.' : 'Programa do PC: ' + ((r && r.erro) || 'não respondeu.');
 });

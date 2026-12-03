@@ -106,9 +106,11 @@ export function makeRates(fetchFn = globalThis.fetch) {
    ------------------------------------------------------------------ */
 export const normText = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const houseKey = (s) => normText(s).replace(/ /g, '');
+// Mesma casa: nome igual ou com um final a mais ("Stake" = "Stake.com" = "Stake BR"). Um começo a mais é OUTRA casa:
+// "MyStake" não é a "Stake".
 export function sameHouse(a, b) {
   const x = houseKey(a), y = houseKey(b);
-  return !!x && !!y && (x === y || x.includes(y) || y.includes(x));
+  return !!x && !!y && (x === y || x.startsWith(y) || y.startsWith(x));
 }
 export const slug = (s) => houseKey(s) || 'casa';
 
@@ -169,7 +171,13 @@ const dec = (v) => { const [s, id] = String(v || '').split('|'); return { s, id:
 
 // duvida: o que fazer quando várias fichas parecem ser a mesma aposta. 'nova' (padrão, Cloudbet): cria a ficha do
 // coletor com "conferir". 'mais-parecida' (robô da Stake): liga à mais parecida com "conferir", sem criar ficha.
-export async function runCollector({ key, account, bets, balance, store, rate, state, source = 'api', duvida = 'nova', now = Date.now() }) {
+// extra: campos a mais guardados no estado da conta (ex.: 4casters guarda até onde já leu as liquidadas).
+// Dois campos opcionais da aposta (4casters, exchange):
+//   - marca: muda quando a aposta muda sem mudar de status (ordem casada aos pedaços: a stake cresce). Mudou a marca,
+//     a ficha recebe a stake (e a odd, com oddExata) nova;
+//   - oddExata: a odd da casa é a que dá o lucro exato (já desconta a comissão da exchange); vale também na ficha casada.
+const statusVisto = (b) => (b.marca != null && b.marca !== '' ? `${b.status}~${b.marca}` : b.status);
+export async function runCollector({ key, account, bets, balance, store, rate, state, source = 'api', duvida = 'nova', now = Date.now(), extra = null }) {
   const n = { novas: 0, casadas: 0, conferir: 0, atualizadas: 0, adiadas: 0, ignoradas: 0, mercados: 0, semMercado: 0, saldo: false, eventos: [] };
   state = state || await store.state();
   const seen = Object.assign({}, (state[key] && state[key].seen) || {});
@@ -183,13 +191,13 @@ export async function runCollector({ key, account, bets, balance, store, rate, s
   };
 
   // Só o que é novo ou mudou de status desde a última execução.
-  const changed = bets.filter((b) => !seen[b.extId] || dec(seen[b.extId]).s !== b.status);
+  const changed = bets.filter((b) => !seen[b.extId] || dec(seen[b.extId]).s !== statusVisto(b));
   const updates = []; // { b, id, doc? }
   let fresh = [];
   for (const b of changed) {
     if (seen[b.extId]) {
       const { id } = dec(seen[b.extId]);
-      if (id === '-') { seen[b.extId] = enc(b.status, '-'); continue; }
+      if (id === '-') { seen[b.extId] = enc(statusVisto(b), '-'); continue; }
       updates.push({ b, id: id || fixedId(b.extId) });
     } else fresh.push(b);
   }
@@ -211,7 +219,7 @@ export async function runCollector({ key, account, bets, balance, store, rate, s
     const dead = await store.tombstoned(fresh.map((b) => fixedId(b.extId)));
     fresh = fresh.filter((b) => {
       if (!dead.has(fixedId(b.extId))) return true;
-      seen[b.extId] = enc(b.status, '-'); n.ignoradas++;
+      seen[b.extId] = enc(statusVisto(b), '-'); n.ignoradas++;
       return false;
     });
   }
@@ -222,30 +230,39 @@ export async function runCollector({ key, account, bets, balance, store, rate, s
   for (const u of updates) {
     const { b, id } = u, d = u.doc || docs.get(id);
     const idInState = id === fixedId(b.extId) ? '' : id;
-    if (!d) { seen[b.extId] = enc(b.status, '-'); n.ignoradas++; continue; } // apagada pelo Lucas
+    if (!d) { seen[b.extId] = enc(statusVisto(b), '-'); n.ignoradas++; continue; } // apagada pelo Lucas
     // Casa ainda pendente, mas o Lucas já deu o resultado: não volta para pendente.
-    if (d.result === b.status || (b.status === 'pendente' && FINAL.has(d.result))) { seen[b.extId] = enc(b.status, idInState); continue; }
-    let r = d.orig && Number(d.orig.rate) > 0 ? Number(d.orig.rate) : null;
-    if (!r && b.status === 'cashout') {
+    const result = b.status === 'pendente' && FINAL.has(d.result) ? d.result : b.status;
+    const rateFicha = d.orig && Number(d.orig.rate) > 0 ? Number(d.orig.rate) : null;
+    // Aposta que cresceu (ordem da exchange casada aos pedaços): stake e odd novas, na cotação da ficha.
+    const novaStake = b.marca != null && rateFicha && b.stake > 0 && Math.abs(Number(d.orig.stake) - b.stake) > 1e-9 ? b.stake * rateFicha : null;
+    const novaOdd = b.oddExata && b.odd > 0 && Math.abs(Number(d.odd) - b.odd) > 1e-9 ? b.odd : null;
+    if (result === d.result && novaStake === null && novaOdd === null) { seen[b.extId] = enc(statusVisto(b), idInState); continue; }
+    let r = rateFicha;
+    if (!r && result === 'cashout') {
       const got = await rateOrNull(b);
       if (!got) { n.adiadas++; continue; }
       r = got.r;
     }
-    const cashout = b.status === 'cashout' && r ? b.payout * r : undefined;
+    // Cashout da casa: valor da casa na cotação da ficha. Cashout que o Lucas já tinha dado (casa ainda pendente): fica o dele.
+    const cashout = result !== 'cashout' ? undefined : b.status === 'cashout' ? (r ? b.payout * r : undefined) : d.cashout;
+    const stake = novaStake ?? d.stake, odd = novaOdd ?? d.odd;
     const fields = {
-      result: b.status,
-      profit: calcProfit(d.stake, d.odd, b.status, cashout),
-      orig: Object.assign({ currency: b.currency, stake: b.stake, rate: r }, d.orig || {}, { payout: b.payout }),
+      result,
+      profit: calcProfit(stake, odd, result, cashout),
+      orig: Object.assign({ currency: b.currency, stake: b.stake, rate: r }, d.orig || {}, { payout: b.payout }, novaStake !== null ? { stake: b.stake } : {}),
       updatedAt: now,
     };
+    if (novaStake !== null) fields.stake = novaStake;
+    if (novaOdd !== null) fields.odd = novaOdd;
     const remove = [];
     if (cashout !== undefined) fields.cashout = cashout;
     else if (d.cashout !== undefined) remove.push('cashout');
-    if (b.status === 'cashout' && cashout === undefined) fields.review = 'conferir';
+    if (result === 'cashout' && cashout === undefined) fields.review = 'conferir';
     store.update(id, fields, remove);
-    seen[b.extId] = enc(b.status, idInState);
+    seen[b.extId] = enc(statusVisto(b), idInState);
     n.atualizadas++;
-    if (FINAL.has(b.status)) {
+    if (FINAL.has(result) && result !== d.result) {
       const ficha = Object.assign({}, d, fields, { id });
       remove.forEach((k) => delete ficha[k]);
       n.eventos.push({ tipo: 'liquidada', conferir: fields.review === 'conferir', ficha });
@@ -283,14 +300,16 @@ export async function runCollector({ key, account, bets, balance, store, rate, s
         const result = b.status === 'pendente' && FINAL.has(d.result) ? d.result : b.status;
         const useStake = r ? stake : d.stake;
         const co = result === 'cashout' ? (cashout !== undefined ? cashout : d.cashout) : undefined;
-        const fields = { extId: b.extId, account: account.name, orig, result, profit: calcProfit(useStake, d.odd, result, co), updatedAt: now };
+        const useOdd = b.oddExata && b.odd > 0 ? b.odd : d.odd;
+        const fields = { extId: b.extId, account: account.name, orig, result, profit: calcProfit(useStake, useOdd, result, co), updatedAt: now };
         if (r) fields.stake = stake; // ficha casada também fica com a stake exata
+        if (useOdd !== d.odd) fields.odd = useOdd; // exchange: a odd com a comissão descontada dá o lucro exato
         const remove = [];
         if (result === 'cashout' && cashout !== undefined) fields.cashout = cashout;
         if (result !== 'cashout' && d.cashout !== undefined) remove.push('cashout');
         if (!r || b.review || emDuvida) { fields.review = 'conferir'; n.conferir++; }
         store.update(d.id, fields, remove);
-        seen[b.extId] = enc(b.status, d.id);
+        seen[b.extId] = enc(statusVisto(b), d.id);
         n.casadas++;
         // Ficha que o Lucas já tinha: só vira aviso se a casa liquidou agora ou se ficou para conferir.
         const settled = FINAL.has(result) && result !== d.result;
@@ -317,7 +336,7 @@ export async function runCollector({ key, account, bets, balance, store, rate, s
       if (cands.length > 1 || !r || b.review) { bet.review = 'conferir'; n.conferir++; }
       store.create(bet);
       if (!bet.market) faltaMercado[b.extId] = 1;
-      seen[b.extId] = enc(b.status, '');
+      seen[b.extId] = enc(statusVisto(b), '');
       n.novas++;
       n.eventos.push({ tipo: 'nova', conferir: !!bet.review, ficha: bet });
     }
@@ -346,7 +365,7 @@ export async function runCollector({ key, account, bets, balance, store, rate, s
 
   n.semMercado = Object.keys(faltaMercado).length;
   // "at" também serve para o alerta de coletor parado (fase 3).
-  store.saveState(key, Object.assign({ at: now, full: true, seen }, Object.keys(faltaMercado).length ? { faltaMercado } : {}));
+  store.saveState(key, Object.assign({}, extra || {}, { at: now, full: true, seen }, Object.keys(faltaMercado).length ? { faltaMercado } : {}));
   await store.commit();
   return n;
 }

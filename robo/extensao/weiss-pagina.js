@@ -1,6 +1,6 @@
-// Leitor da Weiss, parte que roda dentro da página (extensão do Gestão de Apostas, fase 5 do docs/monitor.md).
-// A parte de esportes da Weiss é da Altenar, que a página carrega e que pede o histórico de apostas a
-// …biahosted.com depois de abrir. Este trecho roda no mesmo "mundo" da página, em weiss.bet, e fica olhando as
+// Leitor da Weiss e da Betrebels, parte que roda dentro da página (extensão do Gestão de Apostas, fase 5 do docs/monitor.md).
+// A parte de esportes das duas casas é da Altenar, que a página carrega e que pede o histórico de apostas a
+// …biahosted.com depois de abrir. Este trecho roda no mesmo "mundo" da página, em weiss.bet e betrebels.com, e fica olhando as
 // respostas que A PRÓPRIA PÁGINA recebe: a lista "Minhas apostas" (widgetBetHistory), o detalhe de uma aposta aberta
 // na lista (WidgetGetBetDetails) e o menu de esportes (nomes dos esportes e campeonatos). Copia o texto e entrega ao
 // weiss.js (a parte isolada da extensão), que passa ao programa do PC.

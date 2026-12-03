@@ -1142,7 +1142,7 @@
             <div class="field"><label for="acc-name">Nome da conta</label><input type="text" id="acc-name" placeholder="Cloudbet principal"></div>
             <div class="field"><label for="acc-bank">Banca</label><select id="acc-bank"></select></div>
             <div class="field"><label for="acc-currency">Moeda da casa</label><select id="acc-currency"><option value="BRL">BRL (real)</option><option value="USDT">USDT</option><option value="USDC">USDC</option><option value="BTC">BTC</option><option value="ETH">ETH</option><option value="USD">USD</option><option value="EUR">EUR</option></select></div>
-            <div class="field"><label for="acc-collector">Coletor</label><select id="acc-collector"><option value="api">API oficial (GitHub Actions)</option><option value="robo">Robô no PC</option><option value="extensao">Extensão do Chrome (Stake, Duel, Weiss)</option><option value="print">Print do bilhete</option></select></div>
+            <div class="field"><label for="acc-collector">Coletor</label><select id="acc-collector"><option value="api">API oficial (Cloudbet, 4casters)</option><option value="robo">Robô no PC</option><option value="extensao">Extensão do Chrome (Stake, Duel, Weiss, Betrebels, MyStake)</option><option value="print">Print do bilhete</option></select></div>
             <div class="form-actions"><button type="button" class="btn-primary" id="acc-save">Salvar conta</button><button type="button" class="btn-ghost" id="acc-cancel">Cancelar</button></div>
           </form>
           <p class="status-line" id="acc-status"></p>
@@ -3205,9 +3205,9 @@ $('acc-new').addEventListener('click', () => openAccForm(null));
 $('acc-cancel').addEventListener('click', () => { $('acc-form').style.display = 'none'; accEditing = null; $('acc-status').textContent = ''; });
 $('acc-house').addEventListener('input', () => {
   if(accEditing) return;
-  // sugestão: Cloudbet tem API oficial; a Stake vai pela extensão do Chrome (ela barra robô); as outras, pelo robô
+  // sugestão: Cloudbet e 4casters têm API oficial; Stake, Duel, Weiss, Betrebels e MyStake vão pela extensão do Chrome; as outras, pelo robô
   const casa = $('acc-house').value;
-  $('acc-collector').value = /cloudbet/i.test(casa) ? 'api' : /stake|duel|weiss/i.test(casa) ? 'extensao' : 'robo';
+  $('acc-collector').value = /cloudbet|4\s*casters/i.test(casa) ? 'api' : /stake|duel|weiss|bet\s*rebels/i.test(casa) ? 'extensao' : 'robo';
   if(!$('acc-name').dataset.touched) $('acc-name').value = $('acc-house').value.trim() ? $('acc-house').value.trim() + ' principal' : '';
 });
 $('acc-name').addEventListener('input', () => { $('acc-name').dataset.touched = '1'; });

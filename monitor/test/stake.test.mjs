@@ -237,8 +237,8 @@ test('extensão: só lê — sem acesso a sites, sem rede, só nas páginas de a
     [['https://stake.com/*'], ['stake-abriu.js'], 'ISOLATED'], // só olha o endereço da aba
     [['https://duel.com/*'], ['duel-pagina.js'], 'MAIN'], // da página inicial para Esportes a Duel não recarrega
     [['https://duel.com/*'], ['duel.js'], 'ISOLATED'],
-    [['https://weiss.bet/*'], ['weiss-pagina.js'], 'MAIN'],
-    [['https://weiss.bet/*'], ['weiss.js'], 'ISOLATED'],
+    [['https://weiss.bet/*', 'https://www.betrebels.com/*', 'https://betrebels.com/*'], ['weiss-pagina.js'], 'MAIN'],
+    [['https://weiss.bet/*', 'https://www.betrebels.com/*', 'https://betrebels.com/*'], ['weiss.js'], 'ISOLATED'],
   ]);
   assert.match(m.content_security_policy.extension_pages, /connect-src 'none'/, 'fundo e janela não podem abrir conexão nenhuma');
   const semComentario = (f) => lerExt(f).replace(/\/\/.*$/gm, '');

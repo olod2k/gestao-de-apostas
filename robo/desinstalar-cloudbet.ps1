@@ -1,17 +1,19 @@
 ﻿# Tira o coletor da Cloudbet deste PC: a tarefa agendada, a chave da Cloudbet e os arquivos dele.
-# Se a leitura da Stake pelo Chrome estiver instalada, o login do app, o Telegram e a pasta %LOCALAPPDATA%\GestaoApostas
-# ficam (ela usa); senão sai tudo. As apostas que ele já levou para o app continuam lá.
+# Se a leitura pelo Chrome ou o coletor da 4casters estiverem instalados, o login do app, o Telegram e a pasta
+# %LOCALAPPDATA%\GestaoApostas ficam (eles usam); senão sai tudo. As apostas que ele já levou para o app continuam lá.
 . (Join-Path $PSScriptRoot 'credenciais.ps1')
 try { Unregister-ScheduledTask -TaskName 'GestaoApostas - Coletor Cloudbet' -Confirm:$false -ErrorAction Stop } catch { }
 Remove-GestaoSegredo 'cloudbet'
 $base = Join-Path $env:LOCALAPPDATA 'GestaoApostas'
 Set-Location $env:USERPROFILE
-if (Test-Path 'HKCU:\Software\Google\Chrome\NativeMessagingHosts\br.gestaoapostas.stake') {
+$quatro = $null
+try { $quatro = Get-ScheduledTask -TaskName 'GestaoApostas - Coletor 4casters' -ErrorAction Stop } catch { }
+if ($quatro -or (Test-Path 'HKCU:\Software\Google\Chrome\NativeMessagingHosts\br.gestaoapostas.stake')) {
     foreach ($nome in 'cloudbet.log', 'cloudbet.log.antigo', 'avisos-cloudbet.json') {
         $p = Join-Path $base $nome
         if (Test-Path $p) { Remove-Item $p -Force }
     }
-    Write-Host 'Coletor da Cloudbet removido deste PC (a leitura da Stake continua).'
+    Write-Host 'Coletor da Cloudbet removido deste PC (os outros coletores continuam).'
 } else {
     Remove-GestaoSegredo 'app'
     Remove-GestaoSegredo 'telegram'

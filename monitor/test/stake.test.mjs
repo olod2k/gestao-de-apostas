@@ -234,18 +234,21 @@ test('extensão: só lê — sem acesso a sites, sem rede, só nas páginas de a
   assert.equal(m.optional_permissions, undefined);
   assert.deepEqual(m.content_scripts.map((c) => [c.matches, c.js, c.world || 'ISOLATED']), [
     [['https://stake.com/*my-bets/sports*'], ['leitor.js'], 'ISOLATED'],
-    [['https://duel.com/sports*'], ['duel-pagina.js'], 'MAIN'],
-    [['https://duel.com/sports*'], ['duel.js'], 'ISOLATED'],
+    [['https://stake.com/*'], ['stake-abriu.js'], 'ISOLATED'], // só olha o endereço da aba
+    [['https://duel.com/*'], ['duel-pagina.js'], 'MAIN'], // da página inicial para Esportes a Duel não recarrega
+    [['https://duel.com/*'], ['duel.js'], 'ISOLATED'],
     [['https://weiss.bet/*'], ['weiss-pagina.js'], 'MAIN'],
     [['https://weiss.bet/*'], ['weiss.js'], 'ISOLATED'],
   ]);
   assert.match(m.content_security_policy.extension_pages, /connect-src 'none'/, 'fundo e janela não podem abrir conexão nenhuma');
   const semComentario = (f) => lerExt(f).replace(/\/\/.*$/gm, '');
-  for (const f of ['leitor.js', 'fundo.js', 'popup.js', 'duel.js', 'weiss.js']) {
+  for (const f of ['leitor.js', 'stake-abriu.js', 'fundo.js', 'popup.js', 'duel.js', 'weiss.js']) {
     assert.doesNotMatch(semComentario(f), /\bfetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon|EventSource|\beval\s*\(|new Function|innerHTML|insertAdjacentHTML|document\.write|importScripts|chrome\.(scripting|debugger|cookies|webRequest)|\.submit\s*\(|dispatchEvent/,
       `${f} não pode pedir nada à internet nem mexer na página`);
   }
-  for (const f of ['leitor.js', 'fundo.js', 'popup.js']) assert.doesNotMatch(semComentario(f), /\.click\s*\(/, `${f} não clica em nada`);
+  for (const f of ['leitor.js', 'stake-abriu.js', 'fundo.js', 'popup.js']) assert.doesNotMatch(semComentario(f), /\.click\s*\(/, `${f} não clica em nada`);
+  // o vigia da Stake não lê a página: só o endereço da aba
+  assert.doesNotMatch(semComentario('stake-abriu.js'), /document\.|querySelector|textContent|innerText|MutationObserver|postMessage/);
   // Duel: um único clique, no filtro "All" da lista de apostas (a lista "Open" é a que abre sozinha)
   assert.deepEqual(semComentario('duel.js').match(/\.click\s*\(/g), ['.click(']);
   assert.match(semComentario('duel.js'), /todas\.click\(\)/);
@@ -253,7 +256,7 @@ test('extensão: só lê — sem acesso a sites, sem rede, só nas páginas de a
   assert.deepEqual(semComentario('weiss.js').match(/\.click\s*\(/g), ['.click(']);
   assert.match(semComentario('weiss.js'), /aba\.click\(\)/);
   // os leitores não alteram a página: só leem
-  for (const f of ['leitor.js', 'duel.js', 'weiss.js']) assert.doesNotMatch(lerExt(f), /appendChild|\.remove\(|setAttribute|\.value\s*=|textContent\s*=/);
+  for (const f of ['leitor.js', 'stake-abriu.js', 'duel.js', 'weiss.js']) assert.doesNotMatch(lerExt(f), /appendChild|\.remove\(|setAttribute|\.value\s*=|textContent\s*=/);
   // as partes que rodam dentro da página (Duel e Weiss) só olham as respostas que a página recebeu: não pedem nada e
   // devolvem à página o pedido original
   for (const f of ['duel-pagina.js', 'weiss-pagina.js']) {

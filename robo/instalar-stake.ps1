@@ -97,8 +97,9 @@ Write-Host "     $destExtensao" -ForegroundColor Yellow
 Write-Host '  3. Fixe a extensão na barra: ícone de quebra-cabeça → alfinete ao lado de "Leitor de apostas".'
 Write-Host '  Se a extensão já estava carregada, só clique no botão de recarregar (seta redonda) dela.'
 Write-Host ''
-Write-Host 'Com o Chrome aberto, a extensão lê as três casas sozinha a cada 30 minutos, numa janela minimizada que fecha'
-Write-Host 'sozinha (e 1 minuto depois de o Chrome abrir). Para ler na hora: ícone da extensão → "Ler todas as casas agora".'
+Write-Host 'A extensão lê as três casas sozinha 1 minuto depois de o Chrome abrir, a cada 3 horas e às 22h45, numa janela'
+Write-Host 'minimizada que fecha sozinha. Também lê quando você abre Minhas apostas da Stake, da Duel ou da Weiss.'
+Write-Host 'Para ler na hora: ícone da extensão → "Ler todas as casas agora".'
 Write-Host 'Na primeira vez de cada casa ela só mostra uma simulação (o ícone fica com "?"); confira e clique em'
 Write-Host '"Está certo: gravar no app". Se o ícone mostrar "!", abra a extensão para ver o que houve (ex.: falta entrar na casa).'
 if ($chrome) { Start-Process $chrome 'chrome://extensions' } else { Write-Host 'Abra o Chrome e digite chrome://extensions na barra de endereço.' }

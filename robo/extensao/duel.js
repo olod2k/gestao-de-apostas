@@ -1,5 +1,5 @@
 // Leitor da Duel, parte isolada (extensão do Gestão de Apostas, fase 5 do docs/monitor.md).
-// Roda em duel.com/sports num mundo separado do site. Recebe do duel-pagina.js as listas "My Bets" que a página
+// Roda em duel.com (o site todo; a lista só aparece em Esportes) num mundo separado do site. Recebe do duel-pagina.js as listas "My Bets" que a página
 // recebeu e entrega ao fundo.js, que passa ao programa do PC.
 // Quando a leitura começa pelo botão da extensão (endereço com #ler-apostas), a página abre a lista "Open" (só as em
 // aberto); para vir também as encerradas, este leitor clica UMA vez no filtro "All" da própria lista de apostas.

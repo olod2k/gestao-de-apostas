@@ -1,6 +1,7 @@
 // Leitor da Duel, parte que roda dentro da página (extensão do Gestão de Apostas, fase 5 do docs/monitor.md).
 // A lista de apostas da Duel não vem no HTML (como na Stake): a página pede à BetBy, a empresa da parte de esportes,
-// depois de abrir. Por isso este trecho roda no mesmo "mundo" da página, em duel.com/sports, e fica olhando as
+// depois de abrir. Por isso este trecho roda no mesmo "mundo" da página, em duel.com (o site todo: da página inicial
+// para Esportes o site não recarrega, então tem de estar lá desde o começo), e fica olhando as
 // respostas que A PRÓPRIA PÁGINA recebe. Quando uma delas é a lista "My Bets" (…sptpub.com/api/vN/my_bets/list),
 // ele copia o texto e entrega ao duel.js (a parte isolada da extensão), que passa ao programa do PC.
 // SÓ LÊ: não faz nenhum pedido, não muda o pedido nem a resposta da página (a página recebe exatamente o que receberia).

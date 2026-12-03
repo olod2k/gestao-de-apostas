@@ -15,6 +15,14 @@ const DICA_MAIS = {
   weiss: 'Se quiser incluir mais apostas antigas antes de gravar, mude a data inicial na lista da Weiss (e passe as páginas); elas entram nesta mesma simulação. Aposta aberta na lista leva o mercado junto.',
 };
 
+// Como a leitura começou (fundo.js): só aparece quando não foi um botão.
+const COMO_LEU = {
+  abrir: ' (sozinha, ao abrir o Chrome)',
+  auto: ' (sozinha)',
+  '22h45': ' (sozinha, às 22h45)',
+  pagina: ' (quando você abriu a página)',
+};
+
 function quando(em) {
   const d = new Date(em);
   return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ' às ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
@@ -54,7 +62,7 @@ function mostrar(casa, el, { nome, ultimo, pendentes }) {
   q('simulacao').hidden = true;
   if (!ultimo) return;
   const r = ultimo.r || {};
-  q('quando').textContent = `Última leitura: ${quando(ultimo.em)}` + (ultimo.pagina ? ` · ${nomePagina(casa, ultimo.pagina)}` : '') + (ultimo.auto ? ' (sozinha)' : '');
+  q('quando').textContent = `Última leitura: ${quando(ultimo.em)}` + (ultimo.pagina ? ` · ${nomePagina(casa, ultimo.pagina)}` : '') + (COMO_LEU[ultimo.como] || (ultimo.auto ? ' (sozinha)' : ''));
   q('erro').hidden = r.ok !== false;
   q('erro').textContent = r.erro || '';
   q('diag').hidden = !r.diag || !!r.semLogin;
@@ -101,8 +109,11 @@ function mostrarAuto(a) {
   const partes = [];
   if (a.lendo) partes.push('Lendo agora numa janela minimizada: pode continuar usando o Chrome.');
   else if (a.ultima) partes.push(`Última leitura de todas: ${quando(a.ultima)}.`);
-  if (!a.lendo && a.ligada && a.proxima) partes.push(`Próxima sozinha às ${hora(a.proxima)}.`);
-  if (!a.ligada) partes.push('Leitura sozinha desligada: as casas só são lidas quando você manda.');
+  if (!a.lendo && a.ligada && a.proxima) {
+    const hoje = new Date(a.proxima).toDateString() === new Date().toDateString();
+    partes.push(`Próxima sozinha ${hoje ? 'às ' + hora(a.proxima) : 'em ' + quando(a.proxima)}.`);
+  }
+  if (!a.ligada) partes.push('Leitura sozinha desligada: as casas só são lidas pelo botão ou quando você abre Minhas apostas.');
   $('auto-info').textContent = partes.join(' ');
 }
 function aviso(texto) {

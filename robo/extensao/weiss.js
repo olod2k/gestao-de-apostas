@@ -14,19 +14,27 @@
   const MENU = /\/(GetClickableSportMenu|GetTopSportMenu)/i;
   const automatico = location.hash === '#ler-apostas';
   const recebidas = [];
-  let menu = null, listas = 0, passo = 0, espera = null, enviou = false;
+  let menu = null, listas = 0, passo = 0, espera = null, enviou = false, procurando = false, aposClique = null;
 
   // Abas do histórico da Altenar (ficam dentro de um shadow root aberto), na ordem dos cliques.
   const ABAS = [new Set(['Processado', 'Processadas', 'Liquidadas', 'Settled']), new Set(['Aberto', 'Abertas', 'Open'])];
+  const BARRA = (t) => /Aberto|Open/.test(t) && /Processado|Settled/.test(t) && /Ganhou|Won/.test(t) && /Perdida|Lost/.test(t);
+  // Sobe a partir da aba até achar a barra de abas (sem depender de quantos níveis a Altenar usa).
+  function naBarra(e) {
+    let a = e.parentElement;
+    for (let i = 0; i < 6 && a; i++, a = a.parentElement) {
+      const t = a.textContent || '';
+      if (t.length > 300) return false; // já é a página inteira, não a barra
+      if (BARRA(t)) return true;
+    }
+    return false;
+  }
   function acharAba(nomes) {
     const sombras = [...document.querySelectorAll('*')].filter((e) => e.shadowRoot).map((e) => e.shadowRoot);
     for (const s of sombras) {
       for (const e of s.querySelectorAll('button')) {
-        if (!nomes.has((e.textContent || '').trim())) continue;
         // Confere que é a barra de abas do histórico: as abas juntas dizem Aberto/Processado/Ganhou/Perdida.
-        const barra = e.parentElement && e.parentElement.parentElement;
-        const t = (barra && barra.textContent) || '';
-        if (/Aberto|Open/.test(t) && /Processado|Settled/.test(t) && /Ganhou|Won/.test(t) && /Perdida|Lost/.test(t)) return e;
+        if (nomes.has((e.textContent || '').trim()) && naBarra(e)) return e;
       }
     }
     return null;
@@ -43,7 +51,7 @@
       tipo: 'weiss-pagina',
       pagina: 'weiss:' + (passo ? 'processadas' : 'abertas'),
       respostas: respostas.length && menu ? [menu, ...respostas] : respostas,
-      diag: { motivo, respostas: respostas.length, listas, menu: !!menu, cliques: passo },
+      diag: { motivo, respostas: respostas.length, listas, menu: !!menu, cliques: passo, vis: document.visibilityState },
     }).catch(() => { /* extensão recarregada no meio: a próxima leitura pega de novo */ });
   }
   const esperar = (ms) => { clearTimeout(espera); espera = setTimeout(() => enviar('fim'), ms); };
@@ -56,29 +64,64 @@
     if (MENU.test(d.url)) { menu = { url: d.url, corpo: d.corpo }; return; }
     if (recebidas.length >= 60) return;
     recebidas.push({ url: d.url, corpo: d.corpo });
-    if (HISTORICO.test(d.url)) listas++;
-    if (automatico && !passo && HISTORICO.test(d.url)) { clicarAbas(0); return; }
-    esperar(automatico && passo < ABAS.length ? 8000 : 2500); // junta as respostas que chegam em sequência
+    if (HISTORICO.test(d.url)) {
+      listas++;
+      if (automatico && !passo) { comecarCliques(); esperar(12000); return; } // primeira lista: a aba que a Weiss lembrou
+      // chegou a lista da aba clicada: a próxima aba logo em seguida
+      if (aposClique) { clearTimeout(aposClique); aposClique = setTimeout(proximaAba, 800); }
+    }
+    esperar(automatico && (passo < ABAS.length || aposClique) ? 12000 : 2500); // junta as respostas que chegam em sequência
   });
 
-  // Depois da primeira lista: "Processado" e, 3 segundos depois, "Aberto". As abas podem aparecer um pouco depois.
+  // "Processado" e depois "Aberto". Depois de cada clique espera a lista daquela aba chegar (ou 6 s, se a aba já estava
+  // aberta e não pediu nada). As abas podem demorar a aparecer: procura por até 20 s.
+  function comecarCliques() {
+    if (procurando || passo) return;
+    procurando = true;
+    clicarAbas(0);
+  }
+  function proximaAba() {
+    aposClique = null;
+    if (passo < ABAS.length) clicarAbas(0);
+    else esperar(2500);
+  }
   function clicarAbas(n) {
-    if (passo >= ABAS.length) return;
+    if (passo >= ABAS.length || aposClique) return;
     const aba = acharAba(ABAS[passo]);
     if (aba) {
       passo++;
       aba.click();
-      esperar(8000);
-      if (passo < ABAS.length) setTimeout(() => clicarAbas(0), 3000);
+      esperar(12000);
+      aposClique = setTimeout(proximaAba, 6000);
       return;
     }
-    if (n < 16) { esperar(9000); setTimeout(() => clicarAbas(n + 1), 500); }
+    if (n < 40) { esperar(12000); setTimeout(() => clicarAbas(n + 1), 500); }
+  }
+
+  // Sem login na Weiss neste Chrome: o histórico não abre (fica a página de esportes) e o topo mostra "Entrar" em vez
+  // de "Depósito". Avisa logo, para a extensão dizer isso.
+  function semLogin() {
+    if (document.querySelector('a[href*="/cashier/deposit"]')) return false;
+    return [...document.querySelectorAll('button, a')].some((e) => /^(Entrar|Login|Log in|Sign in)$/i.test((e.textContent || '').trim()));
+  }
+  function olharLogin(n, seguidas = 0) {
+    if (enviou || listas) return;
+    const sem = semLogin();
+    if (sem && seguidas >= 1) { // duas olhadas seguidas: não é só a página carregando
+      enviou = true;
+      clearTimeout(espera);
+      chrome.runtime.sendMessage({ tipo: 'weiss-pagina', pagina: 'weiss:abertas', respostas: [], semLogin: true,
+        diag: { motivo: 'sem-login', respostas: 0, listas, menu: !!menu, cliques: passo, vis: document.visibilityState } }).catch(() => {});
+      return;
+    }
+    if (n < 10) setTimeout(() => olharLogin(n + 1, sem ? seguidas + 1 : 0), 2000);
   }
 
   if (automatico) {
+    setTimeout(() => olharLogin(0), 6000);
     // Se a primeira lista não chegar (a Altenar às vezes demora), clica nas abas mesmo assim.
-    setTimeout(() => { if (!passo && !listas) clicarAbas(0); }, 10000);
-    // Sem login na Weiss neste Chrome: nada chega; avisa a extensão depois de um tempo.
-    setTimeout(() => { if (!enviou && !recebidas.length) enviar('nada'); }, 30000);
+    setTimeout(() => { if (!listas) comecarCliques(); }, 10000);
+    // Se nada chegar, avisa a extensão depois de um tempo.
+    setTimeout(() => { if (!enviou && !recebidas.length) enviar('nada'); }, 45000);
   }
 })();

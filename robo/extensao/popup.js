@@ -1,13 +1,13 @@
 // Janela do botão da extensão. Só conversa com o fundo.js (sem rede: a política da extensão proíbe).
 'use strict';
 const $ = (id) => document.getElementById(id);
-const pedir = (acao, casa) => chrome.runtime.sendMessage({ tipo: 'popup', acao, casa });
+const pedir = (acao, casa, valor) => chrome.runtime.sendMessage({ tipo: 'popup', acao, casa, valor });
 const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 
 const COMO = {
-  stake: 'Abre Minhas apostas na stake.com (em aberto e depois encerradas).',
-  duel: 'Abre My Bets na duel.com/sports e mostra todas (o filtro "All"). Para incluir apostas mais antigas, role a lista da Duel até o fim.',
-  weiss: 'Abre Minhas apostas na weiss.bet (Processado e Aberto, últimos 10 dias). Para apostas mais antigas, mude a data inicial na própria lista; para o mercado entrar na ficha, abra a aposta na lista.',
+  stake: 'Minhas apostas na stake.com (em aberto e depois encerradas).',
+  duel: 'My Bets na duel.com/sports, todas (o filtro "All"). Para incluir apostas mais antigas, abra só a Duel e role a lista até o fim.',
+  weiss: 'Minhas apostas na weiss.bet (Processado e Aberto, últimos 10 dias). Para apostas mais antigas, abra só a Weiss e mude a data inicial na própria lista; para o mercado entrar na ficha, abra a aposta na lista.',
 };
 const DICA_MAIS = {
   stake: 'Se quiser incluir mais apostas antigas antes de gravar, use "Ler apostas mais antigas"; elas entram nesta mesma simulação.',
@@ -48,16 +48,16 @@ function diagTexto(d) {
 function mostrar(casa, el, { nome, ultimo, pendentes }) {
   const q = (c) => el.querySelector('.' + c);
   q('titulo').textContent = nome;
-  q('ler').textContent = `Ler minhas apostas da ${nome}`;
+  q('ler').textContent = `Abrir só a ${nome}`;
   q('como').textContent = COMO[casa] || '';
   q('ultimo').hidden = !ultimo;
   q('simulacao').hidden = true;
   if (!ultimo) return;
   const r = ultimo.r || {};
-  q('quando').textContent = `Última leitura: ${quando(ultimo.em)} · ${nomePagina(casa, ultimo.pagina)}`;
+  q('quando').textContent = `Última leitura: ${quando(ultimo.em)}` + (ultimo.pagina ? ` · ${nomePagina(casa, ultimo.pagina)}` : '') + (ultimo.auto ? ' (sozinha)' : '');
   q('erro').hidden = r.ok !== false;
   q('erro').textContent = r.erro || '';
-  q('diag').hidden = !r.diag;
+  q('diag').hidden = !r.diag || !!r.semLogin;
   q('diag').textContent = diagTexto(r.diag);
   q('resumo').textContent = r.ok ? (r.ensaio ? 'Simulação pronta (veja abaixo).' : resumo(r)) : '';
   const mais = casa === 'stake' && r.ok && (r.maisAntigas || (r.ensaio && pendentes));
@@ -91,10 +91,41 @@ function mostrar(casa, el, { nome, ultimo, pendentes }) {
   }
 }
 
+function hora(em) {
+  return new Date(em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+}
+function mostrarAuto(a) {
+  $('auto').checked = !!a.ligada;
+  $('tudo').disabled = !!a.lendo;
+  $('tudo').textContent = a.lendo ? 'Lendo as casas...' : 'Ler todas as casas agora';
+  const partes = [];
+  if (a.lendo) partes.push('Lendo agora numa janela minimizada: pode continuar usando o Chrome.');
+  else if (a.ultima) partes.push(`Última leitura de todas: ${quando(a.ultima)}.`);
+  if (!a.lendo && a.ligada && a.proxima) partes.push(`Próxima sozinha às ${hora(a.proxima)}.`);
+  if (!a.ligada) partes.push('Leitura sozinha desligada: as casas só são lidas quando você manda.');
+  $('auto-info').textContent = partes.join(' ');
+}
+function aviso(texto) {
+  $('aviso').hidden = !texto;
+  $('aviso').textContent = texto || '';
+}
+
+let vigia = null;
 async function atualizar() {
   const estado = await pedir('estado');
+  // Arquivos novos com a parte de fundo antiga: acontece quando a extensão é atualizada e não foi recarregada.
+  if (!estado || !estado.casas || !estado.auto) {
+    aviso('A extensão foi atualizada: recarregue-a em chrome://extensions (seta circular no cartão dela) e abra esta janela de novo.');
+    $('tudo').disabled = true;
+    $('auto').disabled = true;
+    return;
+  }
+  mostrarAuto(estado.auto);
+  // Enquanto a leitura roda, a janela vai se atualizando.
+  if (estado.auto.lendo && !vigia) vigia = setInterval(atualizar, 2000);
+  if (!estado.auto.lendo && vigia) { clearInterval(vigia); vigia = null; }
   const lugar = $('casas');
-  for (const casa of Object.keys(estado || {})) {
+  for (const casa of Object.keys(estado.casas)) {
     let el = lugar.querySelector(`[data-casa="${casa}"]`);
     if (!el) {
       el = $('modelo').content.firstElementChild.cloneNode(true);
@@ -113,9 +144,21 @@ async function atualizar() {
       });
       q('descartar').addEventListener('click', async () => { await pedir('descartar', casa); await atualizar(); });
     }
-    mostrar(casa, el, estado[casa]);
+    mostrar(casa, el, estado.casas[casa]);
   }
 }
+
+$('tudo').addEventListener('click', async () => {
+  aviso('');
+  $('tudo').disabled = true;
+  const r = await pedir('tudo');
+  if (!r || !r.ok) aviso((r && r.erro) || 'Não consegui começar a leitura.');
+  await atualizar();
+});
+$('auto').addEventListener('change', async () => {
+  await pedir('auto', null, $('auto').checked);
+  await atualizar();
+});
 
 atualizar();
 pedir('programa').then((r) => {

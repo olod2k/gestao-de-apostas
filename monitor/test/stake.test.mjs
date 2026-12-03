@@ -229,7 +229,7 @@ const lerExt = (f) => fs.readFileSync(path.join(EXT, f), 'utf8');
 test('extensão: só lê — sem acesso a sites, sem rede, só nas páginas de apostas da stake.com, da duel.com e da weiss.bet', () => {
   const m = JSON.parse(lerExt('manifest.json'));
   assert.equal(m.manifest_version, 3);
-  assert.deepEqual(m.permissions.slice().sort(), ['nativeMessaging', 'storage']);
+  assert.deepEqual(m.permissions.slice().sort(), ['alarms', 'nativeMessaging', 'storage'], 'alarms = leitura sozinha a cada 30 minutos');
   assert.equal(m.host_permissions, undefined, 'nenhum acesso a sites');
   assert.equal(m.optional_permissions, undefined);
   assert.deepEqual(m.content_scripts.map((c) => [c.matches, c.js, c.world || 'ISOLATED']), [

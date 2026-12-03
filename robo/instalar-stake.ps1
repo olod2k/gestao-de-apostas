@@ -97,8 +97,9 @@ Write-Host "     $destExtensao" -ForegroundColor Yellow
 Write-Host '  3. Fixe a extensão na barra: ícone de quebra-cabeça → alfinete ao lado de "Leitor de apostas".'
 Write-Host '  Se a extensão já estava carregada, só clique no botão de recarregar (seta redonda) dela.'
 Write-Host ''
-Write-Host 'Para ler: clique no ícone da extensão → "Ler minhas apostas da Stake" (ou da Duel, ou da Weiss). Na primeira'
-Write-Host 'vez de cada casa ela só mostra uma simulação; confira e clique em "Está certo: gravar no app". A Duel e a Weiss'
-Write-Host 'ainda não têm conta em Contas monitoradas: ela é criada sozinha quando você confirma a simulação.'
+Write-Host 'Com o Chrome aberto, a extensão lê as três casas sozinha a cada 30 minutos, numa janela minimizada que fecha'
+Write-Host 'sozinha (e 1 minuto depois de o Chrome abrir). Para ler na hora: ícone da extensão → "Ler todas as casas agora".'
+Write-Host 'Na primeira vez de cada casa ela só mostra uma simulação (o ícone fica com "?"); confira e clique em'
+Write-Host '"Está certo: gravar no app". Se o ícone mostrar "!", abra a extensão para ver o que houve (ex.: falta entrar na casa).'
 if ($chrome) { Start-Process $chrome 'chrome://extensions' } else { Write-Host 'Abra o Chrome e digite chrome://extensions na barra de endereço.' }
 if (-not $testeOk) { Write-Host ''; Write-Host 'Atenção: a conferência acima falhou. Resolva o que ela pediu e rode o instalador de novo.' -ForegroundColor Yellow }

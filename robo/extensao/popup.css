@@ -3,6 +3,9 @@ h1 { font-size: 15px; margin: 0 0 10px; }
 h2 { font-size: 13px; margin: 0 0 4px; color: #455a64; text-transform: uppercase; letter-spacing: .03em; }
 h3 { font-size: 12px; margin: 10px 0 4px; color: #455a64; }
 section.casa { border-top: 1px solid #eceff1; padding: 10px 0 8px; }
+section.auto { padding: 0 0 10px; }
+label.opcao { display: block; margin: 8px 0 2px; font-size: 13px; cursor: pointer; }
+label.opcao input { vertical-align: -2px; margin: 0 6px 0 0; }
 p { margin: 4px 0; }
 button { font: inherit; padding: 7px 12px; border-radius: 6px; border: 1px solid #b0bec5; background: #fff; cursor: pointer; margin: 6px 6px 0 0; }
 button.principal { background: #1565c0; color: #fff; border-color: #1565c0; font-weight: 600; }

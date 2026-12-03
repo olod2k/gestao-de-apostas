@@ -11,6 +11,19 @@
   const recebidas = [];
   let total = 0, filtroTodas = false, clicouTodas = false, espera = null, enviou = false;
 
+  // Sobe a partir do elemento até achar a barra de filtros. Na página de verdade o texto "All" fica alguns níveis
+  // abaixo da barra (no teste de 2/dez/2026, três), então não dá para olhar um nível fixo.
+  function naBarra(e, teste) {
+    let a = e.parentElement;
+    for (let i = 0; i < 6 && a; i++, a = a.parentElement) {
+      const t = a.textContent || '';
+      if (t.length > 300) return false; // já é a lista inteira, não a barra
+      if (teste(t)) return true;
+    }
+    return false;
+  }
+  const BARRA = (t) => /Open|Aberto|Abertas/.test(t) && /Won|Ganh/.test(t) && /Lost|Perd/.test(t);
+
   // Filtro "All" da lista de apostas da BetBy (fica dentro de um shadow root aberto, em #betby).
   const NOMES_TODAS = new Set(['All', 'Todas', 'Todos', 'Tudo']);
   function acharTodas() {
@@ -20,10 +33,8 @@
     for (const s of sombras) {
       for (const e of s.querySelectorAll('*')) {
         if (e.children.length || !NOMES_TODAS.has((e.textContent || '').trim())) continue;
-        // Confere que é a barra de filtros da lista: os irmãos dizem Open/Won/Lost (ou Em aberto/Ganhas/Perdidas).
-        const barra = e.parentElement && e.parentElement.parentElement;
-        const t = (barra && barra.textContent) || '';
-        if (/Open|Aberto|Abertas/.test(t) && /Won|Ganh/.test(t) && /Lost|Perd/.test(t)) return e;
+        // Confere que é a barra de filtros da lista: os vizinhos dizem Open/Won/Lost (ou Em aberto/Ganhas/Perdidas).
+        if (naBarra(e, BARRA)) return e;
       }
     }
     return null;
@@ -39,7 +50,7 @@
       tipo: 'duel-pagina',
       pagina: 'duel:' + (filtroTodas ? 'todas' : 'abertas'),
       respostas,
-      diag: { motivo, respostas: respostas.length, total, filtroTodas, clicouTodas },
+      diag: { motivo, respostas: respostas.length, total, filtroTodas, clicouTodas, vis: document.visibilityState },
     }).catch(() => { /* extensão recarregada no meio: a próxima leitura pega de novo */ });
   }
   const esperar = (ms) => { clearTimeout(espera); espera = setTimeout(() => enviar('fim'), ms); };
@@ -62,9 +73,32 @@
     if (clicouTodas || filtroTodas) return;
     const todas = acharTodas();
     if (todas) { clicouTodas = true; todas.click(); esperar(8000); return; }
-    if (n < 16) { esperar(9000); setTimeout(() => tentarTodas(n + 1), 500); }
+    if (n < 40) { esperar(12000); setTimeout(() => tentarTodas(n + 1), 500); } // a lista pode demorar a aparecer
   }
 
-  // Pelo botão: se nada chegar (sem login na Duel neste Chrome), avisa a extensão depois de um tempo.
-  if (automatico) setTimeout(() => { if (!enviou && !recebidas.length) enviar('nada'); }, 25000);
+  // Sem login na Duel neste Chrome: a lista mostra "Log in to see your bets". Avisa logo, para a extensão dizer isso.
+  const SEM_LOGIN = /Log ?in to see your bets|Fa[çc]a login para ver|Entre para ver suas apostas/i;
+  function semLogin() {
+    const raiz = document.getElementById('betby');
+    if (!raiz) return false;
+    return [...raiz.querySelectorAll('*')].some((e) => e.shadowRoot && SEM_LOGIN.test(e.shadowRoot.textContent || ''));
+  }
+  function olharLogin(n, seguidas = 0) {
+    if (enviou || recebidas.length || filtroTodas) return;
+    const sem = semLogin();
+    if (sem && seguidas >= 1) { // duas olhadas seguidas: não é só a página carregando
+      enviou = true;
+      clearTimeout(espera);
+      chrome.runtime.sendMessage({ tipo: 'duel-pagina', pagina: 'duel:abertas', respostas: [], semLogin: true,
+        diag: { motivo: 'sem-login', respostas: 0, total, filtroTodas, clicouTodas, vis: document.visibilityState } }).catch(() => {});
+      return;
+    }
+    if (n < 10) setTimeout(() => olharLogin(n + 1, sem ? seguidas + 1 : 0), 2000);
+  }
+
+  if (automatico) {
+    setTimeout(() => olharLogin(0), 4000);
+    // Se nada chegar, avisa a extensão depois de um tempo.
+    setTimeout(() => { if (!enviou && !recebidas.length) enviar('nada'); }, 40000);
+  }
 })();

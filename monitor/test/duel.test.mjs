@@ -148,17 +148,24 @@ test('extensão: duel-pagina.js copia só a lista "My Bets" que a página recebe
 /* ------------------------------------------------------------------
    Extensão: duel.js (parte isolada) num documento falso
    ------------------------------------------------------------------ */
-function rodarDuel({ hash = '#ler-apostas', comFiltro = true } = {}) {
+function rodarDuel({ hash = '#ler-apostas', comFiltro = true, logado = true } = {}) {
   const enviados = [], timers = [];
   let ouvinte = null, clicou = 0;
-  const el = (texto, filhos = []) => ({ textContent: texto ?? filhos.map((f) => f.textContent).join(''), children: filhos, parentElement: null });
+  const el = (texto, filhos = []) => {
+    const e = { textContent: texto ?? filhos.map((f) => f.textContent).join(''), children: filhos, parentElement: null };
+    filhos.forEach((f) => { f.parentElement = e; });
+    return e;
+  };
   const todas = el('All');
   todas.click = () => { clicou++; };
-  const barra = el(null, [el(null, [todas]), el(null, [el('Open')]), el(null, [el('Won')]), el(null, [el('Lost')]), el(null, [el('Cashed Out')])]);
-  barra.children.forEach((c) => c.children.forEach((f) => { f.parentElement = c; }));
-  barra.children.forEach((c) => { c.parentElement = barra; });
-  const todosNaSombra = comFiltro ? [barra, ...barra.children, ...barra.children.flatMap((c) => c.children)] : [];
-  const sombra = { querySelectorAll: () => todosNaSombra };
+  // Como na página de verdade (2/dez/2026): o texto "All" fica três níveis abaixo da barra de filtros.
+  const chip = (folha) => el(null, [el(null, [folha])]);
+  const barra = el(null, [chip(todas), chip(el('Open')), chip(el('Won')), chip(el('Lost')), chip(el('Cashed Out'))]);
+  const lista = el('Recent Bets ' + 'x'.repeat(400)); // a lista inteira (texto grande) não conta como barra
+  el(null, [barra, lista]);
+  const descendentes = (e) => [e, ...e.children.flatMap(descendentes)];
+  const todosNaSombra = comFiltro ? descendentes(barra) : [];
+  const sombra = { querySelectorAll: () => todosNaSombra, textContent: logado ? 'My Bets Open Won Lost' : 'My Bets Log in to see your bets' };
   const hostSombra = { shadowRoot: sombra };
   const betby = { querySelectorAll: () => [{ shadowRoot: null }, hostSombra] };
   const win = { addEventListener: (ev, fn) => { if (ev === 'message') ouvinte = fn; } };
@@ -175,6 +182,33 @@ function rodarDuel({ hash = '#ler-apostas', comFiltro = true } = {}) {
   const correr = (ms) => { for (const t of timers.splice(0)) if (t.ativo && t.ms <= ms) t.fn(); else if (t.ativo) timers.push(t); };
   return { enviados, mandar, correr, win, cliques: () => clicou };
 }
+
+test('extensão: duel.js sem login na Duel avisa logo (duas olhadas seguidas), sem clicar', () => {
+  const s = rodarDuel({ logado: false, comFiltro: false });
+  s.correr(4000); // primeira olhada: pode ser a página ainda carregando
+  assert.equal(s.enviados.length, 0);
+  s.correr(2000); // segunda olhada
+  assert.equal(s.enviados.length, 1);
+  const m = s.enviados[0];
+  assert.equal(m.semLogin, true);
+  assert.deepEqual(m.respostas, []);
+  assert.equal(m.diag.motivo, 'sem-login');
+  s.correr(30000);
+  assert.equal(s.enviados.length, 1, 'não manda "nada" depois');
+  assert.equal(s.cliques(), 0);
+
+  // logado: a lista chega e o aviso nunca sai
+  const d = rodarDuel();
+  d.correr(4000);
+  d.mandar(LISTA + '&status=open', JSON.stringify({ count: 0, results: [] }));
+  d.correr(9000); d.correr(9000);
+  assert.ok(d.enviados.every((x) => !x.semLogin));
+
+  // aberta à mão (sem o #ler-apostas): não olha login
+  const h = rodarDuel({ hash: '', logado: false });
+  h.correr(4000); h.correr(2000); h.correr(30000);
+  assert.equal(h.enviados.length, 0);
+});
 
 test('extensão: duel.js pelo botão clica uma vez em "All" e manda as listas juntas', () => {
   const d = rodarDuel();
@@ -207,7 +241,7 @@ test('extensão: duel.js aberto à mão não clica; sem login, pelo botão, avis
   assert.equal(d.enviados[0].pagina, 'duel:abertas');
 
   const s = rodarDuel();
-  s.correr(30000);
+  s.correr(45000);
   assert.equal(s.enviados.length, 1);
   assert.deepEqual(s.enviados[0].respostas, []);
   assert.equal(s.enviados[0].diag.motivo, 'nada');

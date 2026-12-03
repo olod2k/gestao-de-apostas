@@ -116,7 +116,7 @@ test('extensão: weiss-pagina.js copia só histórico, detalhe e menu que a pág
 /* ------------------------------------------------------------------
    Extensão: weiss.js (parte isolada) num documento falso
    ------------------------------------------------------------------ */
-function rodarWeiss({ hash = '#ler-apostas', comAbas = true } = {}) {
+function rodarWeiss({ hash = '#ler-apostas', comAbas = true, logado = true } = {}) {
   const enviados = [], timers = [], cliques = [];
   let ouvinte = null;
   const botao = (texto) => ({ textContent: texto, parentElement: null, click() { cliques.push(texto); } });
@@ -126,7 +126,11 @@ function rodarWeiss({ hash = '#ler-apostas', comAbas = true } = {}) {
   // outro botão "Processado" fora do histórico (ex.: depósitos): não pode ser clicado
   const outro = { textContent: 'Processado', parentElement: { parentElement: { textContent: 'Processado Depósitos Saques' } }, click() { throw new Error('clique errado'); } };
   const sombra = { querySelectorAll: (sel) => (sel === 'button' && comAbas ? [outro, ...abas] : []) };
-  const doc = { querySelectorAll: () => [{ shadowRoot: null }, { shadowRoot: sombra }] };
+  const topo = logado ? [{ textContent: 'Depósito' }, { textContent: 'Minha conta' }] : [{ textContent: 'Entrar' }, { textContent: 'Inscreva-Se' }];
+  const doc = {
+    querySelector: (sel) => (logado && sel.includes('/cashier/deposit') ? { textContent: 'Depósito' } : null),
+    querySelectorAll: (sel) => (sel === 'button, a' ? topo : [{ shadowRoot: null }, { shadowRoot: sombra }]),
+  };
   const win = { addEventListener: (ev, fn) => { if (ev === 'message') ouvinte = fn; } };
   vm.runInContext(lerExt('weiss.js'), vm.createContext({
     window: win, location: { hash }, document: doc,
@@ -139,7 +143,9 @@ function rodarWeiss({ hash = '#ler-apostas', comAbas = true } = {}) {
   // roda os relógios até "ms" (os que os próprios relógios criam também, se couberem)
   const correr = (ms) => { for (let i = 0; i < 20; i++) { const ag = timers.splice(0); let rodou = false;
     for (const t of ag) if (t.ativo && t.ms <= ms) { t.ativo = false; t.fn(); rodou = true; } else if (t.ativo) timers.push(t); if (!rodou) break; } };
-  return { enviados, mandar, correr, cliques };
+  // uma rodada só: os relógios criados agora ficam para a próxima
+  const umPasso = (ms) => { for (const t of timers.splice(0)) if (t.ativo && t.ms <= ms) { t.ativo = false; t.fn(); } else if (t.ativo) timers.push(t); };
+  return { enviados, mandar, correr, umPasso, cliques };
 }
 
 test('extensão: weiss.js pelo botão clica em "Processado" e depois em "Aberto" e manda tudo junto, com o menu', () => {
@@ -184,11 +190,53 @@ test('extensão: weiss.js aberto à mão não clica; pelo botão, clica mesmo se
 
   const s = rodarWeiss({ comAbas: false });
   s.mandar(menu); // o menu chega mesmo sem login
-  s.correr(40000);
+  s.correr(50000);
   assert.deepEqual(s.cliques, []);
   assert.equal(s.enviados.length, 1);
   assert.deepEqual(s.enviados[0].respostas, []);
   assert.equal(s.enviados[0].diag.motivo, 'nada');
+});
+
+test('extensão: weiss.js — aba "Processado" já aberta não pede nada: 6 s depois clica em "Aberto" mesmo assim', () => {
+  const w = rodarWeiss();
+  w.mandar(lista([resumo()])); // a Weiss lembrou "Processado"
+  assert.deepEqual(w.cliques, ['Processado']);
+  w.correr(5000);
+  assert.deepEqual(w.cliques, ['Processado'], 'espera a lista da aba clicada');
+  w.umPasso(6000);
+  assert.deepEqual(w.cliques, ['Processado', 'Aberto']);
+  assert.equal(w.enviados.length, 0);
+  w.mandar(lista([resumo({ id: 1, status: 0 })]));
+  w.correr(3000);
+  assert.equal(w.enviados.length, 1);
+  assert.equal(w.enviados[0].respostas.length, 2);
+  assert.equal(w.enviados[0].diag.cliques, 2);
+});
+
+test('extensão: weiss.js sem login na Weiss avisa logo (duas olhadas seguidas), sem clicar', () => {
+  const s = rodarWeiss({ comAbas: false, logado: false });
+  s.mandar(menu); // o menu de esportes chega mesmo sem login
+  s.correr(5000); // a página ainda carregando: não olha
+  assert.equal(s.enviados.length, 0);
+  s.correr(6000); // olha aos 6 s e de novo 2 s depois (este relógio de teste roda os dois)
+  assert.equal(s.enviados.length, 1);
+  const m = s.enviados[0];
+  assert.equal(m.semLogin, true);
+  assert.deepEqual(m.respostas, []);
+  assert.equal(m.diag.motivo, 'sem-login');
+  s.correr(40000);
+  assert.equal(s.enviados.length, 1, 'não manda "nada" depois');
+  assert.deepEqual(s.cliques, []);
+
+  // logado, mas a lista demora: não confunde com falta de login
+  const d = rodarWeiss({ comAbas: false });
+  d.correr(9000);
+  assert.ok(d.enviados.every((x) => !x.semLogin));
+
+  // aberta à mão: não olha login
+  const h = rodarWeiss({ hash: '', logado: false });
+  h.correr(40000);
+  assert.equal(h.enviados.length, 0);
 });
 
 /* ------------------------------------------------------------------

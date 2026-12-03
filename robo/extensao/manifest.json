@@ -2,11 +2,11 @@
   "manifest_version": 3,
   "name": "Gestão de Apostas - Leitor de apostas",
   "short_name": "Leitor de apostas",
-  "version": "1.2.0",
-  "description": "Lê as suas apostas esportivas nas páginas de apostas da stake.com, da duel.com e da weiss.bet e manda para o app Gestão de Apostas. Só lê: não faz nenhum pedido às casas.",
+  "version": "1.3.0",
+  "description": "Lê as suas apostas esportivas nas páginas de apostas da stake.com, da duel.com e da weiss.bet e manda para o app Gestão de Apostas, sozinha a cada 30 minutos com o Chrome aberto. Só lê: não faz nenhum pedido às casas.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA9mIDrN7b81YAfGavZ4ymNhr2X50E3sbWCIPgQAlFDAu+wFhGvA7Z8Q/IeNODBCtXUUcbms191DQ4IK2531nY2faK0ggpefaqbG0VYqKZHpjeyY6lCNuWwLhegtDcnXBpVdgoyST9CRhcU7Lz0ZchFFNjnR9XTpGoDbxGd9xckMzq8XL8GVE0iCO7lyNqpxJfL/kEX+WomFhaw8JtomJyb7w6jR++PiCCQpuXtv62Cc2CqSzri/3Dnhrz05WNXsQplygBpsxC1IxzvQZi80SP1DGfTR1byu5gOUxPq/7uWs3SjGOvkAhURIwT1q0EobSd3d5B3/M+XRKoVfnjXLTWjQIDAQAB",
   "minimum_chrome_version": "116",
-  "permissions": ["nativeMessaging", "storage"],
+  "permissions": ["alarms", "nativeMessaging", "storage"],
   "content_scripts": [
     {
       "matches": ["https://stake.com/*my-bets/sports*"],

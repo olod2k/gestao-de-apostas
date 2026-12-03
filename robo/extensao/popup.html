@@ -8,13 +8,19 @@
 <body>
   <h1>Gestão de Apostas · Leitor de apostas</h1>
   <p class="dica">A extensão só lê o que a página da casa mostra: não aposta, não saca, não muda nada.</p>
+  <section class="auto">
+    <button id="tudo" class="principal">Ler todas as casas agora</button>
+    <label class="opcao"><input type="checkbox" id="auto"> Ler sozinha a cada 30 minutos (com o Chrome aberto)</label>
+    <p id="auto-info" class="dica"></p>
+    <p id="aviso" class="erro" hidden></p>
+  </section>
   <div id="casas"></div>
   <p id="programa" class="diag"></p>
 
   <template id="modelo">
     <section class="casa">
       <h2 class="titulo"></h2>
-      <button class="ler principal"></button>
+      <button class="ler"></button>
       <p class="dica como"></p>
 
       <div class="ultimo" hidden>

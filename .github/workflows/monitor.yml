@@ -1,7 +1,12 @@
 # Monitor de apostas (docs/monitor.md).
-# - fase 3: resumo do dia às 23h (Brasília) e aviso de coletor parado há mais de 36 h, no Telegram, mesmo com o PC desligado;
+# - fase 3: aviso de coletor parado há mais de 36 h, no Telegram, mesmo com o PC desligado. Quem chama nos horários é
+#   o cron-job.org (pela API do GitHub, "workflow_dispatch" com tarefa=parado): o agendamento do próprio GitHub nunca
+#   disparou neste repositório (dez/2026) e fica abaixo só como reserva. O resumo das 23h saiu do agendamento
+#   (o Lucas pede o resumo quando quer pelo /historico do bot no PC); continua aqui à mão (tarefa "resumo").
 # - fase 2: coletor da Cloudbet (agendamento desligado: a Cloudbet bloqueia o GitHub; ele roda no PC do Lucas).
-# Dispara só por agenda ou à mão (nunca por pull request), para um fork não chegar aos segredos.
+# Dispara só por agenda ou à mão/API (nunca por pull request), para um fork não chegar aos segredos.
+# Disparo pelo cron-job.org: POST https://api.github.com/repos/olod2k/gestao-de-apostas/actions/workflows/monitor.yml/dispatches
+#   corpo {"ref":"main","inputs":{"tarefa":"parado"}}; chave fine-grained só deste repositório, com Actions: Read and write.
 # O log é público: os scripts só imprimem contagens.
 name: Monitor de apostas
 
@@ -10,16 +15,15 @@ on:
     # A Cloudbet bloqueia os servidores do GitHub (HTTP 403 no primeiro teste, dez/2026): o agendamento
     # a cada 15 min fica desligado: o coletor roda no PC do Lucas (robo/instalar-cloudbet.ps1). Para religar, volte a linha abaixo.
     # - cron: '7,22,37,52 * * * *'   # a cada 15 min, fora da virada da hora (quando o GitHub atrasa mais)
-    - cron: '3 2 * * *'            # 23h03 em Brasília (02h03 UTC): resumo do dia
-    - cron: '41 0,12,18 * * *'     # 9h41, 15h41 e 21h41 em Brasília: coletor parado há mais de 36 h
+    - cron: '41 0,12,18 * * *'     # reserva do cron-job.org: 9h41, 15h41 e 21h41 em Brasília, coletor parado há mais de 36 h
     - cron: '30 4 1 * *'           # dia 1 de cada mês: mantém o agendamento ativo
   workflow_dispatch:
     inputs:
       tarefa:
         description: 'O que rodar agora'
         type: choice
-        options: [resumo, parado, cloudbet]
-        default: resumo
+        options: [parado, resumo, cloudbet]
+        default: parado
 
 permissions:
   contents: read
@@ -51,9 +55,10 @@ jobs:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           FIREBASE_UID: ${{ secrets.FIREBASE_UID }}
 
-  # Resumo das 23h e coletor parado: só leem o Firestore (conta de serviço) e mandam para o Telegram.
+  # Coletor parado (e o resumo do dia, só à mão): só leem o Firestore (conta de serviço) e mandam para o Telegram.
+  # Se o cron-job.org e a reserva do GitHub chamarem juntos, a fila (concurrency) e o monitor/state.parados evitam aviso repetido.
   alertas:
-    if: github.event.schedule == '3 2 * * *' || github.event.schedule == '41 0,12,18 * * *' || (github.event_name == 'workflow_dispatch' && inputs.tarefa != 'cloudbet')
+    if: github.event.schedule == '41 0,12,18 * * *' || (github.event_name == 'workflow_dispatch' && inputs.tarefa != 'cloudbet')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     defaults:
@@ -67,10 +72,10 @@ jobs:
           cache: npm
           cache-dependency-path: monitor/package-lock.json
       - run: npm ci --omit=dev --no-audit --no-fund
-      - name: Resumo do dia ou coletor parado
+      - name: Coletor parado ou resumo do dia
         run: node resumo.mjs "$TAREFA"
         env:
-          TAREFA: ${{ github.event.schedule == '3 2 * * *' && 'resumo' || github.event.schedule == '41 0,12,18 * * *' && 'parado' || inputs.tarefa }}
+          TAREFA: ${{ github.event.schedule == '41 0,12,18 * * *' && 'parado' || inputs.tarefa }}
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           FIREBASE_UID: ${{ secrets.FIREBASE_UID }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}

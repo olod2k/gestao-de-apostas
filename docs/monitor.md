@@ -20,7 +20,7 @@ Três coletores gratuitos gravam no mesmo Firestore, e tudo o que o monitor most
 
 &#91;embedded content: fluxo do monitor · 4 fontes, 4 coletores, 1 banco\]
 
-O app já escuta o Firestore em tempo real, então a ficha gravada por qualquer coletor aparece sozinha. Os alertas saem do próprio coletor no PC, logo depois de cada verificação. O GitHub Actions cuida só do resumo diário e do aviso de robô parado, que precisam funcionar com o PC desligado.
+O app já escuta o Firestore em tempo real, então a ficha gravada por qualquer coletor aparece sozinha. Os alertas saem do próprio coletor no PC, logo depois de cada verificação, e o resumo por período sai quando o Lucas pede (/historico no bot, respondido pelo PC). O GitHub Actions cuida só do aviso de robô parado, que precisa funcionar com o PC desligado; quem chama o GitHub nos horários é o cron-job.org.
 
 ## Modelo de dados no Firestore
 
@@ -91,7 +91,7 @@ Cada casa a que você der acesso vira uma conta em `settings/monitor`, com o seu
 - Pedido do Lucas (2/dez/2026): menos cliques. Primeiro a cada 30 minutos; no mesmo dia ele pediu outro horário (extensão 1.4.0). Com o Chrome aberto, a extensão lê as três casas sozinha:
   - **1 minuto depois de o Chrome abrir** (e de a extensão ser instalada ou recarregada);
   - **a cada 3 horas** a partir daí;
-  - **todo dia às 22h45** (horário do PC), antes do resumo das 23h no Telegram.
+  - **todo dia às 22h45** (horário do PC), para o dia fechar completo (o resumo das 23h, que motivou o horário, saiu do agendamento em 3/dez/2026; o /historico pega o que já foi lido).
   A de abrir e a de 3 em 3 h pulam se uma leitura completa terminou há menos de 20 minutos; a das 22h45 lê sempre. Se o PC estiver dormindo às 22h45, ela roda quando ele acordar. Chrome fechado: nada roda, e ao abrir ele lê em 1 minuto.
 - Cada leitura abre as páginas de apostas numa **janela minimizada e sem foco** (o Lucas continua no que estava fazendo), espera cada leitor mandar o que a página recebeu, fecha cada aba e depois a janela (no máximo 3 minutos). É o próprio Chrome do Lucas, com o login dele, abrindo a página como ele abriria: nenhum robô, nenhum disfarce.
 - **Quando o Lucas abre "Minhas apostas" de uma casa**, a extensão lê sozinha o que a página mostrar, sem clicar em nada:
@@ -158,16 +158,44 @@ Com as apostas chegando sozinhas, o monitor faz três coisas:
 
 1. **Liquida sozinho.** Quando a casa liquida, o coletor troca `result` (win, loss, void, cashout e, quando a casa informa, halfwin/halfloss) e recalcula `profit` com a mesma regra do app (`calcProfit`). Isso cobre, de graça, o que a conferência por IA (`AI_CHECK_ON`) não faz no plano gratuito.
 2. **Confere o saldo de cada conta.** A cada leitura de saldo, a variação real (na moeda da casa) é comparada com a variação explicada pelas apostas liquidadas no período (`orig.stake` e `orig.payout`). Se sobrar diferença acima de meia unidade, sai um alerta de depósito, saque ou aposta sem ficha. Funciona igual em reais e em cripto, sem cotação.
-3. **Avisa no Telegram.** Bot próprio criado no @BotFather, só para mandar os avisos. O próprio coletor, no PC, manda logo depois de cada verificação: aposta nova registrada pelo coletor, green ou red, ficha para conferir, diferença de saldo, sessão caída. Pelo GitHub saem só o resumo diário às 23h e o aviso de robô parado há mais de 36 h, porque esses precisam funcionar com o PC desligado. Os limites que o app já tem (`settings/limits`: stopDay, stopWeek, maxStake) valem aqui também: aposta registrada pelo coletor que passa de um limite gera aviso.
+3. **Avisa no Telegram.** Bot próprio criado no @BotFather, só para mandar os avisos. O próprio coletor, no PC, manda logo depois de cada verificação: aposta nova registrada pelo coletor, green ou red, ficha para conferir, diferença de saldo, sessão caída. O resumo de um período (hoje, 7 dias, 30 dias ou tudo) sai quando o Lucas manda /historico ao bot, com o PC ligado (abaixo). Pelo GitHub sai só o aviso de robô parado há mais de 36 h, porque precisa funcionar com o PC desligado. Os limites que o app já tem (`settings/limits`: stopDay, stopWeek, maxStake) valem aqui também: aposta registrada pelo coletor que passa de um limite gera aviso.
+
+## Histórico pelo Telegram (/historico, 3/dez/2026)
+
+Pedido do Lucas: em vez do resumo automático das 23h, pedir o resumo quando quiser.
+
+- **Como usa:** manda `/historico` ao bot (@BetinhoGDABot). O bot responde com os botões **Hoje**, **Semana**, **30 dias** e **Tudo**. Cada toque manda o resumo do período, já com os quatro botões embaixo para pedir outro.
+- **Períodos** (fuso de Brasília, iguais à Análise do app): Hoje; Semana = **últimos 7 dias** (igual ao "7 dias" da Análise, para os números baterem); 30 dias = últimos 30 dias; Tudo = desde a primeira ficha.
+- **O que vem:** número de apostas (green, red, devolvida, cashout, em aberto), lucro em R$ e u, ROI (lucro ÷ stake das liquidadas), acerto (greens ÷ greens + reds, meio green conta como green; devolvida e cashout ficam fora, como no app), em aberto (quantas e quanto está em jogo, R$ e u) e fichas para conferir. Depois, **por casa**: apostas, lucro R$ e u, ROI, acerto, em aberto e para conferir, da casa com mais apostas para a com menos. Fichas da lixeira não entram. Se houver fichas para conferir fora do período, um rodapé diz quantas há no app inteiro. Com mais de uma banca, cada banca vem separada (cada uma tem a sua unidade). Mensagem grande é cortada em "… (continua no app)".
+- **Quem responde:** o PC (`monitor/bot.mjs`), com a tarefa **"GestaoApostas - Bot do Telegram"** (`robo/instalar-bot.ps1`): liga ao entrar no Windows e é conferida a cada 5 min (se o bot caiu, liga de novo; se está ligado, não abre outro), sem limite de tempo, sem janela (`conhost --headless`), só com o Lucas logado. O bot fica com uma conexão aberta com o Telegram esperando mensagem (`getUpdates` com espera de 50 s, em laço); não precisa de servidor nem de porta aberta. Com o PC desligado ou dormindo, ninguém responde.
+- **Só para o Lucas:** só atende mensagem e toque vindos do chat guardado no Gerenciador de Credenciais (conversa privada, mesmo remetente). Qualquer outra pessoa é ignorada, sem resposta. `setMyCommands` com `scope: chat` põe o /historico no menu "/" só na conversa dele.
+- **PC desligado:** comando com mais de 5 min (mandado com o PC desligado) não é respondido, para não chegar resposta fora de hora; toque em botão que estava na fila quando o bot ligou também não.
+- **Dados:** entra com o login do app (API REST, as regras valem) a cada pedido e **só lê**: `settings/banks` (unidades pela regra do app, `unitValueAt`), as fichas do período (`betsBetweenDates`; "Tudo" = `allBets`, uma consulta) e `betsToReview`.
+- **Segredos:** o Node lê o login do app e o Telegram pelo `robo/segredos.ps1` (Gerenciador de Credenciais → só na memória do processo). Registro `bot.log` só com o período pedido e contagens ("Histórico enviado (Semana, 12 apostas)."). Trava `bot.trava` (número do processo): um bot por PC, porque dois programas lendo o mesmo bot brigam pelas mensagens. Trava de antes de o PC ligar ou de processo morto não vale.
+- **Instaladores:** o `telegram.ps1` para o bot enquanto procura o chat (instalador com `-TrocarTelegram`) e religa no fim. `desinstalar-bot.ps1` tira a tarefa e o comando do menu; os outros desinstaladores preservam o login e o Telegram enquanto o bot estiver instalado.
+- Testes: `monitor/test/bot.test.mjs` (períodos, contas iguais às do app, mensagem, só o chat do Lucas, comando antigo, app fora do ar, laço com falha de rede, trava, nada é gravado).
+
+## Aviso de coletor parado: cron-job.org (3/dez/2026)
+
+- **O que aconteceu:** o agendamento do GitHub (`schedule` no `monitor.yml`) **nunca disparou** neste repositório. De 1/dez (workflow criado) a 3/dez/2026 a lista de execuções tem só as 2 rodadas à mão: nenhuma das ~40 do coletor de 15 min (antes de ser desligado), nenhum resumo das 23h, nenhuma checagem de parado. O workflow está ativo, o repositório é público e não é fork, os commits são do Lucas e o disparo à mão funciona. O GitHub não garante o agendamento e não mostra erro; não há conserto confiável do nosso lado.
+- **Solução:** o **cron-job.org** (gratuito) chama a API do GitHub nos horários, como o botão "Run workflow":
+  - `POST https://api.github.com/repos/olod2k/gestao-de-apostas/actions/workflows/monitor.yml/dispatches`
+  - cabeçalhos `Accept: application/vnd.github+json`, `Authorization: Bearer <chave>`, `X-GitHub-Api-Version: 2022-11-28`, `Content-Type: application/json`
+  - corpo `{"ref":"main","inputs":{"tarefa":"parado"}}`; resposta certa: **204**
+  - todos os dias às **9h41, 15h41 e 21h41** (fuso America/Sao_Paulo); aviso por e-mail de falha ligado.
+  - Chave: fine-grained token do GitHub, só deste repositório, só "Actions: Read and write", com a validade mais longa permitida (quando vencer, o cron-job.org avisa por e-mail).
+- O `schedule` do GitHub continua no workflow como reserva (se um dia disparar junto, a fila do workflow e o `monitor/state.parados` evitam aviso repetido). O resumo das 23h saiu do agendamento; o botão "Run workflow" agora começa em `parado` e ainda tem `resumo` para rodar à mão.
 
 ## Segurança
 
 O repositório é público: qualquer um pode ver o código, mas os segredos e os dados ficam fora dele.
 
 - **Segredos só em GitHub Secrets:** `CLOUDBET_API_KEY`, `FIREBASE_SERVICE_ACCOUNT`, `FIREBASE_UID`, `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`. Nunca no código, no `index.html` ou em `settings/`.
-- **No PC, segredos só no Gerenciador de Credenciais do Windows:** a chave da Cloudbet, o login do app do coletor no PC e o token do bot do Telegram (os alertas saem do PC). O Lucas digita no instalador; o registro local (`cloudbet.log`) também só tem contagens.
+- **No PC, segredos só no Gerenciador de Credenciais do Windows:** a chave da Cloudbet, o login do app do coletor no PC e o token do bot do Telegram (os alertas e o /historico saem do PC). O Lucas digita no instalador; os registros locais (`cloudbet.log`, `bot.log`…) também só têm contagens.
+- **O bot só responde ao Lucas.** O /historico só é atendido quando a mensagem vem do chat guardado no PC (conversa privada, mesmo remetente); o resto é ignorado sem resposta. O bot só lê o Firestore e o comando aparece no menu "/" só na conversa dele.
+- **Chave do cron-job.org:** fine-grained, só do repositório `gestao-de-apostas`, só com "Actions: Read and write". Com ela dá para disparar ou cancelar execuções do workflow, e mais nada: não lê os segredos nem mexe no código. Fica só no cron-job.org (o Lucas cola lá; nunca no chat nem no repositório).
 - **Logs do Actions também são públicos.** Os scripts não imprimem valores, eventos, saldos nem IDs, só contagens ("2 novas, 1 liquidada").
-- **O workflow dispara só por agenda ou à mão** (`schedule` e `workflow_dispatch`), nunca por pull request. Assim, um fork não chega aos segredos.
+- **O workflow dispara só por agenda, à mão ou pela API com a chave do Lucas** (`schedule` e `workflow_dispatch`; o cron-job.org usa a API), nunca por pull request. Assim, um fork não chega aos segredos.
 - **Conta de serviço só com o necessário.** A `github-apostas` foi criada só para o GitHub, com 3 papéis: Usuário do Cloud Datastore (gravar no Firestore), Administrador do Firebase Hosting e Leitor de chaves de API (publicar o site a cada mudança na `main`). O JSON fica só no GitHub Secrets e a cópia baixada é apagada. Se vazar, revogar a chave no console e gerar outra.
 - **Regras do Firestore primeiro** (pendência 3 do CLAUDE.md): cada usuário só lê e grava `users/{uid}/**`. A conta de serviço passa por cima das regras; o robô, não.
 - **App Check:** se a exigência for aplicada no Firestore, o robô para de gravar. A exigência fica só no AI Logic.
@@ -187,7 +215,9 @@ O monitor usa cerca de 1% das cotas diárias do Firestore. O que mais lê contin
 | Firestore, armazenamento | 1 GiB ([Firebase](https://firebase.google.com/pricing)) | alguns KB a mais |
 | Gemini pelo AI Logic | faixa gratuita, com limite de chamadas | igual a hoje: uma chamada por print |
 | API da Cloudbet | sem plano pago ([sportsapis.dev](https://sportsapis.dev/apis/cloudbet)) | 96 consultas por dia |
-| Telegram Bot API | gratuita | algumas mensagens por dia |
+| Telegram Bot API | gratuita | algumas mensagens por dia; o bot do /historico fica com uma conexão aberta esperando (getUpdates), sem custo |
+| cron-job.org | gratuito | 3 chamadas por dia ao GitHub (aviso de coletor parado) |
+| Firestore, leituras do /historico | dentro dos 50 mil por dia | "Tudo" lê o histórico inteiro (~2,6 mil fichas) a cada toque; os outros botões, só o período |
 | Robô no PC (Node e Playwright) | software livre, roda no próprio PC | só a energia do PC, que já fica ligado |
 
 No plano Spark, cota estourada desliga o produto até o período virar, em vez de gerar cobrança ([Firebase](https://firebase.google.com/docs/projects/billing/firebase-pricing-plans)).
@@ -203,7 +233,8 @@ Sete fases e uma reserva, cada uma útil sozinha, indo da mais segura à mais tr
    - Situação (2/dez/2026): código, workflow e testes prontos (`monitor/`, `.github/workflows/monitor.yml`). No primeiro teste, a Cloudbet recusou os servidores do GitHub (HTTP 403; de um IP do Brasil ela responde). O agendamento no Actions ficou desligado e a Cloudbet foi para o plano B: o mesmo coletor rodando no PC (`robo/instalar-cloudbet.ps1`), pelo Agendador de Tarefas do Windows a cada 15 min enquanto o PC está ligado e o Lucas logado. No PC ele entra com o login do app (as regras do Firestore valem) e, como o DNS da operadora não resolve a Cloudbet, usa um DNS público só para ela.
 3. **Alertas no Telegram.** Avisos enviados pelo coletor do PC (aposta nova, green ou red, conferir, limite, saldo, sessão caída). No GitHub Actions, só o resumo das 23h e o aviso de robô parado, lendo o Firestore.
    - Pronto quando: um green ou red da Cloudbet chega no Telegram minutos depois de liquidar, o resumo das 23h chega mesmo com o PC desligado, e o log do Actions não mostra nenhum valor.
-   - Situação (2/dez/2026): código e testes prontos (`monitor/avisos.mjs`, `monitor/resumo.mjs`, `robo/telegram.ps1`, job `alertas` em `.github/workflows/monitor.yml`). No PC, o token do bot e o número do chat ficam no Gerenciador de Credenciais (o instalador acha o chat sozinho); no GitHub, nos segredos `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`. O resumo sai às 23h03 e a checagem de coletor parado às 9h41, 15h41 e 21h41. A diferença de saldo entra com a conciliação (fase 6). Na Stake não há sessão de robô para cair: a extensão usa o login do próprio Chrome.
+   - Situação (2/dez/2026): código e testes prontos (`monitor/avisos.mjs`, `monitor/resumo.mjs`, `robo/telegram.ps1`, job `alertas` em `.github/workflows/monitor.yml`). No PC, o token do bot e o número do chat ficam no Gerenciador de Credenciais (o instalador acha o chat sozinho); no GitHub, nos segredos `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`. A diferença de saldo entra com a conciliação (fase 6). Na Stake não há sessão de robô para cair: a extensão usa o login do próprio Chrome.
+   - Mudança (3/dez/2026, pedido do Lucas): o agendamento do GitHub nunca disparou (abaixo, "Aviso de coletor parado"), então o resumo das 23h nunca chegou. O resumo saiu do agendamento e virou o /historico no bot, respondido pelo PC (abaixo, "Histórico pelo Telegram"). A checagem de coletor parado (9h41, 15h41 e 21h41) passou a ser chamada pelo cron-job.org.
 4. **Stake.** Plano original: robô no PC (Node e Playwright) a cada 30 min. Trocado pela extensão no Chrome, porque a Stake barra navegador controlado por programa.
    - Pronto quando: uma aposta feita no celular na Stake aparece no app na próxima leitura da extensão no Chrome do PC (ao abrir o Chrome, de 3 em 3 h, às 22h45 ou quando ele abre Minhas apostas), sem duplicar as fichas `imp_`.
    - Situação (2/dez/2026): extensão (`robo/extensao`), programa do PC (`monitor/stake.mjs`, `monitor/stake-leitor.mjs`), instalador (`robo/instalar-stake.ps1`) e testes prontos. O caminho todo (página, extensão, programa do PC, simulação, gravar) foi testado num Edge de teste com uma página falsa e banco falso. Primeiro uso real em 2/dez/2026: 20 apostas, 14 fichas novas e 6 ligadas às que ele já tinha.
@@ -262,7 +293,9 @@ Nenhum risco abaixo gera custo; o pior caso é uma fonte parar de chegar até o 
 | Risco | Como aparece | Plano B |
 | --- | --- | --- |
 | A Cloudbet recusa chamadas vindas do GitHub | erro no primeiro teste da fase 2 | rodar o coletor da Cloudbet no robô do PC |
-| O GitHub desliga o agendamento após 60 dias sem atividade em repositório público ([GitHub](https://docs.github.com/en/enterprise-server@3.12/actions/administering-github-actions/usage-limits-billing-and-administration)) | o resumo das 23h para de chegar | reativar o workflow na aba Actions; um passo mensal no próprio workflow mantém o repositório ativo |
+| O agendamento do GitHub não dispara (aconteceu: nenhuma execução agendada de 1/dez a 3/dez/2026) ou é desligado após 60 dias sem atividade ([GitHub](https://docs.github.com/en/enterprise-server@3.12/actions/administering-github-actions/usage-limits-billing-and-administration)) | o aviso de coletor parado não chega | o cron-job.org chama o workflow pela API (disparo à mão não depende do agendamento); o agendamento do GitHub fica só de reserva |
+| A chave do GitHub usada pelo cron-job.org vence | o cron-job.org manda e-mail de falha (resposta 401) | gerar outra chave igual e trocar no cabeçalho `Authorization` do cronjob |
+| PC desligado ou bot parado | /historico fica sem resposta | ligar o PC; a tarefa "GestaoApostas - Bot do Telegram" religa o bot sozinha em até 5 min (registro em `bot.log`) |
 | A casa muda o site e o leitor quebra | as apostas da casa param de chegar e a conciliação acusa diferença | nova captura no modo configuração, e o Claude Code atualiza o leitor; enquanto isso, print |
 | A sessão cai ou a casa pede código ou captcha | aviso de sessão caída no Telegram | entrar uma vez pelo modo configuração |
 | O robô para (PC não ligou, tarefa desativada, senha do Windows mudou) | aviso de robô parado há mais de 36 h | conferir a tarefa no Agendador; ligar a reserva da fase 8 |

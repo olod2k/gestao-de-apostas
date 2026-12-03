@@ -117,6 +117,8 @@ export function openRestStore({ uid, idToken, fetchFn = globalThis.fetch, projec
     async setting(name) { return getDoc('settings/' + name); },
     async state() { return (await getDoc('monitor/state')) || {}; },
     async betsToReview() { return query(fieldFilter('review', 'EQUAL', toValue('conferir'))); },
+    // Todas as fichas (botão "Tudo" do /historico, bot.mjs). Uma consulta só; a lixeira vem junto (deletedAt).
+    async allBets() { return query(); },
     async getBets(ids) {
       const out = new Map();
       (await batchGet(ids.map((id) => 'bets/' + id))).forEach((d) => out.set(d.id, d));

@@ -18,7 +18,8 @@ const PASSAGEIRA_MS = 2 * 60 * 60 * 1000; // falha de rede só vira aviso depois
 const ATRASO_MS = 10 * 60 * 1000;
 
 /* ------------------------------------------------------------------
-   Telegram Bot API (gratuita): só sendMessage.
+   Telegram Bot API (gratuita): sendMessage nos avisos; o bot do /historico (bot.mjs) usa também api() para
+   getUpdates, answerCallbackQuery e setMyCommands.
    ------------------------------------------------------------------ */
 export class TelegramError extends Error {
   constructor(status) { super('Telegram HTTP ' + status); this.status = status; }
@@ -26,11 +27,11 @@ export class TelegramError extends Error {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function makeTelegram({ token, chatId, fetchFn = globalThis.fetch, wait = sleep }) {
-  async function call(method, body, retry = true) {
+  async function call(method, body, retry = true, timeoutMs = 20000) {
     let res;
     try {
       res = await fetchFn(API + token + '/' + method, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(20000),
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (e) {
       throw new TelegramError(0); // a mensagem original pode trazer o endereço, com o token
@@ -39,13 +40,15 @@ export function makeTelegram({ token, chatId, fetchFn = globalThis.fetch, wait =
     try { j = await res.json(); } catch (e) { /* sem corpo */ }
     if (res.status === 429 && retry) {
       await wait(Math.min(30, Number(j && j.parameters && j.parameters.retry_after) || 3) * 1000);
-      return call(method, body, false);
+      return call(method, body, false, timeoutMs);
     }
     if (!res.ok || !j || !j.ok) throw new TelegramError(res.status);
     return j.result;
   }
   return {
     send: (html) => call('sendMessage', { chat_id: chatId, text: html, parse_mode: 'HTML', link_preview_options: { is_disabled: true } }),
+    // Qualquer método da API; timeoutMs maior para o getUpdates, que segura a conexão até chegar mensagem.
+    api: (method, body = {}, timeoutMs = 20000) => call(method, body, true, timeoutMs),
   };
 }
 
@@ -115,7 +118,7 @@ function blocoEvento(ev, banks) {
 }
 
 // Corta numa quebra de linha (as tags abrem e fecham na mesma linha, então o HTML continua válido).
-function cut(text) {
+export function cut(text) {
   if (text.length <= MAX_LEN) return text;
   const at = text.lastIndexOf('\n', MAX_LEN - 40);
   return text.slice(0, at > 0 ? at : MAX_LEN - 40) + '\n… (continua no app)';

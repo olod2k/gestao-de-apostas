@@ -1,8 +1,10 @@
-// Resumo das 23h e aviso de coletor parado (fase 3 do docs/monitor.md). Roda no GitHub Actions, então funciona
-// mesmo com o PC desligado. Só LÊ o Firestore; grava apenas monitor/state.parados (para não repetir o aviso).
+// Aviso de coletor parado e resumo do dia (fase 3 do docs/monitor.md). Roda no GitHub Actions, então funciona
+// mesmo com o PC desligado. O "parado" é chamado pelo cron-job.org (o agendamento do GitHub fica de reserva); o resumo
+// das 23h saiu do agendamento em dez/2026 (o Lucas pede quando quer pelo /historico do bot.mjs) e só roda à mão.
+// Só LÊ o Firestore; grava apenas monitor/state.parados (para não repetir o aviso).
 // Os logs do Actions são públicos: este script só imprime contagens, nunca valores, eventos, nomes ou IDs.
 //
-//   node resumo.mjs resumo   → resumo do dia no Telegram (agendado para as 23h de Brasília)
+//   node resumo.mjs resumo   → resumo do dia no Telegram (só à mão: aba Actions → Run workflow → resumo)
 //   node resumo.mjs parado   → avisa coletor sem rodar há mais de 36 h (no máximo uma vez a cada 24 h por conta)
 //
 // Variáveis (GitHub Secrets): TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, FIREBASE_SERVICE_ACCOUNT, FIREBASE_UID.

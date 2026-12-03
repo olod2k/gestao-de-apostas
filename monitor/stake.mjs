@@ -1,18 +1,23 @@
-// Stake pelo Chrome (fase 4 do docs/monitor.md). A Stake barra navegador controlado por programa (anti-robô), então
-// ela é lida pela extensão "Gestão de Apostas - Leitor da Stake" no Chrome do Lucas (robo/extensao): quando ele abre
-// "Minhas apostas" na stake.com, a extensão copia as listas de apostas que a própria página já trouxe e manda para este
-// programa pelo canal "native messaging" do Chrome. A extensão não faz nenhum pedido à Stake (a política dela bloqueia
-// qualquer conexão), então é impossível apostar, sacar ou mudar configuração por ela. A senha da Stake nunca passa aqui.
+// Programa do PC da extensão do Chrome (fases 4 e 5 do docs/monitor.md): Stake, Duel e Weiss. As três são lidas pela
+// extensão "Gestão de Apostas - Leitor de apostas" no Chrome do Lucas (robo/extensao): a Stake barra navegador controlado
+// por programa (anti-robô), a Duel o Lucas preferiu pela extensão (ela tem um antifraude que percebe robô) e a Weiss
+// entra pelo Google, que costuma recusar login em navegador controlado por programa. Quando ele
+// abre a página de apostas da casa, a extensão copia as listas de apostas que a própria página recebeu e manda para
+// este programa pelo canal "native messaging" do Chrome. A extensão não faz nenhum pedido às casas (a política dela
+// bloqueia qualquer conexão), então é impossível apostar, sacar ou mudar configuração por ela. A senha das casas nunca
+// passa aqui. (O nome stake.mjs e o do canal, br.gestaoapostas.stake, ficaram da fase 4, para não mexer no instalado.)
 //
-// O Chrome abre este programa (stake-host.bat → node stake.mjs --extensao) a cada página lida, manda UMA mensagem e
-// espera UMA resposta:
-//   { tipo: 'ping' }                                   → { ok, versao }
-//   { tipo: 'apostas', pagina, respostas, confirmar? } → { ok, contagens..., ensaio?, plano? } ou { ok: false, erro }
-// Na primeira vez (a conta ainda não tem estado no monitor) nada é gravado: a resposta traz a simulação ("plano") e o
-// Lucas confirma no botão da extensão, que manda as mesmas páginas de novo com confirmar: true.
+// O Chrome abre este programa (stake-host.bat → node stake.mjs) a cada página lida, manda UMA mensagem e espera UMA
+// resposta:
+//   { tipo: 'ping' }                                                       → { ok, versao }
+//   { tipo: 'apostas', casa?, paginas: [{ pagina, respostas }], confirmar? } → { ok, contagens..., ensaio?, plano? } ou { ok: false, erro }
+// casa = 'stake' (padrão), 'duel' ou 'weiss'. Na primeira vez (a conta ainda não tem estado no monitor) nada é gravado: a resposta
+// traz a simulação ("plano") e o Lucas confirma no botão da extensão, que manda as mesmas páginas de novo com
+// confirmar: true. Casa sem conta em Contas monitoradas: a simulação mostra a conta que vai ser criada (banca das outras
+// contas monitoradas, moeda da casa), e ela é criada ao confirmar.
 //
 // O login do app e o Telegram vêm do Gerenciador de Credenciais (robo/segredos.ps1, só para este processo).
-// O registro (%LOCALAPPDATA%\GestaoApostas\stake.log) só tem contagens.
+// O registro (%LOCALAPPDATA%\GestaoApostas\stake.log, de todas as casas) só tem contagens.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -22,11 +27,21 @@ import { signIn, openRestStore } from './firestore-rest.mjs';
 import { openAvisos, avisosDaColeta } from './avisos.mjs';
 import { describe as descreverComum } from './cloudbet.mjs';
 import { lerApostasStake } from './stake-leitor.mjs';
+import { lerApostasDuel } from './duel-leitor.mjs';
+import { lerApostasWeiss } from './weiss-leitor.mjs';
+import { acharConta, contaNova, soLeitura, linhasDoPlano } from './leitura.mjs';
 
-export const VERSAO = 1;
+export const VERSAO = 2;
 export const HOST = 'br.gestaoapostas.stake';
 const MAX_MENSAGEM = 32 * 1024 * 1024;
 const POR_PAGINA = 20; // a Stake mostra 20 apostas encerradas por página
+
+// Casas lidas pela extensão. moeda = moeda da conta criada sozinha (a de cada aposta vem da própria aposta).
+export const CASAS = {
+  stake: { nome: 'Stake', re: /stake/i, ler: lerApostasStake, moeda: 'BRL', trava: 'stake.trava', avisos: 'avisos-stake.json' },
+  duel: { nome: 'Duel', re: /duel/i, ler: lerApostasDuel, moeda: 'USD', trava: 'duel.trava', avisos: 'avisos-duel.json' },
+  weiss: { nome: 'Weiss', re: /weiss/i, ler: lerApostasWeiss, moeda: 'USDT', trava: 'weiss.trava', avisos: 'avisos-weiss.json' },
+};
 
 export const pastaBase = (env = process.env) => env.MONITOR_PASTA || path.join(env.LOCALAPPDATA || '.', 'GestaoApostas');
 
@@ -105,53 +120,32 @@ export function segredosDoCofre(env = process.env) {
 /* ------------------------------------------------------------------
    Leitura de uma ou mais páginas
    ------------------------------------------------------------------ */
-export class SemContaError extends Error { constructor() { super('conta da Stake não cadastrada'); } }
+export class SemContaError extends Error { constructor(nome = 'Stake') { super(`conta da ${nome} não cadastrada`); this.nome = nome; } }
 export class SemLoginError extends Error { constructor() { super('login do app não guardado'); } }
+export class CasaDesconhecidaError extends Error { constructor() { super('casa desconhecida'); } }
 
 export function describe(e) {
-  if (e instanceof SemContaError) return 'Cadastre a conta da Stake no app: Banca e dados → Contas monitoradas, coletor "Extensão do Chrome"';
-  if (e instanceof SemLoginError) return 'O login do app não está guardado neste PC: rode o instalador da Stake de novo';
-  if (e instanceof OcupadoError) return 'Outra página da Stake ainda está sendo lida: espere uns segundos e recarregue esta';
+  if (e instanceof SemContaError) return `Cadastre a conta da ${e.nome} no app: Banca e dados → Contas monitoradas, coletor "Extensão do Chrome"`;
+  if (e instanceof SemLoginError) return 'O login do app não está guardado neste PC: rode o instalador (instalar-stake.ps1) de novo';
+  if (e instanceof OcupadoError) return 'Outra página dessa casa ainda está sendo lida: espere uns segundos e tente de novo';
+  if (e instanceof CasaDesconhecidaError) return 'A extensão mandou apostas de uma casa que este programa não conhece: rode o instalador de novo';
   return descreverComum(e);
 }
 
-// No ensaio nada é gravado: as gravações viram o plano mostrado na extensão.
-function soLeitura(store, plano) {
-  return Object.assign({}, store, {
-    create(bet) { plano.push({ tipo: 'nova', bet }); },
-    update(id, fields) { plano.push({ tipo: 'liga', id, fields }); },
-    setBalance() {}, saveState() {}, async commit() {},
-  });
-}
-const br = (iso) => (iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) : '');
-const reais = (v) => 'R$ ' + (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-function linhasDoPlano(plano, bets) {
-  const porExt = new Map(bets.map((b) => [b.extId, b]));
-  const linhas = [];
-  for (const p of plano) {
-    if (p.tipo === 'nova') {
-      const b = p.bet;
-      linhas.push({ tipo: 'nova', conferir: !!b.review, texto: `${br(b.date)} · ${b.teams || b.team1 || ''} · odd ${b.odd} · ${reais(b.stake)} · ${b.result}` });
-    } else if (p.fields.extId) {
-      const b = porExt.get(p.fields.extId) || {};
-      linhas.push({ tipo: 'liga', conferir: !!p.fields.review, ficha: p.id,
-        texto: `${br(localDate(b.placedAt || 0))} · ${b.event || ''} · odd ${b.odd} · ${reais(p.fields.stake ?? b.stake)} · ${p.fields.result}` });
-    }
-  }
-  return linhas;
-}
-
-// msg: { pagina, respostas, confirmar } ou { paginas: [{ pagina, respostas }], confirmar } (várias páginas juntas).
+// msg: { casa, pagina, respostas, confirmar } ou { casa, paginas: [{ pagina, respostas }], confirmar } (várias juntas).
 export async function receberApostas(msg, env = process.env, deps = {}) {
   const log = deps.log || (() => {});
+  const casa = msg.casa || 'stake';
+  const c = CASAS[casa];
+  if (!c || !Object.prototype.hasOwnProperty.call(CASAS, casa)) throw new CasaDesconhecidaError();
   const paginas = Array.isArray(msg.paginas) ? msg.paginas : [{ pagina: msg.pagina, respostas: msg.respostas }];
   const respostas = paginas.flatMap((p) => (p && Array.isArray(p.respostas) ? p.respostas : []));
-  const leitura = lerApostasStake(respostas);
+  const leitura = c.ler(respostas);
   const encerradas = paginas.some((p) => /\/settled/.test(String((p && p.pagina) || '')));
 
   const base = pastaBase(env);
   fs.mkdirSync(base, { recursive: true });
-  const soltar = await travar(path.join(base, 'stake.trava'), { esperarMs: deps.esperarMs ?? 60000 });
+  const soltar = await travar(path.join(base, c.trava), { esperarMs: deps.esperarMs ?? 60000 });
   try {
     let store = deps.store;
     let segredos = env;
@@ -161,36 +155,56 @@ export async function receberApostas(msg, env = process.env, deps = {}) {
       store = openRestStore(await signIn({ email: segredos.FIREBASE_EMAIL, password: segredos.FIREBASE_PASSWORD, fetchFn: deps.fetch }));
     }
     const settings = await store.monitorSettings();
-    const stake = ((settings && settings.accounts) || []).filter((a) => a && /stake/i.test(a.house || ''));
-    const account = stake.find((a) => a.collector === 'extensao') || stake.find((a) => a.collector === 'robo');
-    if (!account) throw new SemContaError();
-    const key = 'stake:' + account.id;
+    let account = acharConta(settings, c.re, 'extensao');
+    let criar = null;
+    if (!account) {
+      // Casa ainda sem conta: o programa cria (na simulação, só mostra a que vai criar).
+      if (typeof store.addMonitorAccount !== 'function') throw new SemContaError(c.nome);
+      criar = await contaNova(store, settings, { nome: c.nome, moeda: c.moeda, coletor: 'extensao', agora: deps.now || Date.now() });
+      account = criar.conta;
+    }
+    const key = `${casa}:${account.id}`;
     const state = await store.state();
     const prev = state[key] || {};
     const seen = prev.seen || {};
-    // Página de encerradas cheia e só com apostas que o monitor ainda não conhecia: pode haver mais antigas.
-    const naPagina = leitura.bets.filter((b) => b.status !== 'pendente');
-    const maisAntigas = encerradas && leitura.encerradas >= POR_PAGINA && naPagina.length > 0 && naPagina.every((b) => !seen[b.extId]);
+    let maisAntigas = false;
+    if (casa === 'stake') {
+      // Página de encerradas cheia e só com apostas que o monitor ainda não conhecia: pode haver mais antigas.
+      const naPagina = leitura.bets.filter((b) => b.status !== 'pendente');
+      maisAntigas = encerradas && leitura.encerradas >= POR_PAGINA && naPagina.length > 0 && naPagina.every((b) => !seen[b.extId]);
+    } else if (casa === 'duel') {
+      // Duel: a lista "All" diz quantas apostas a casa tem; se for mais do que chegou, rolar a lista traz as outras.
+      maisAntigas = leitura.total > leitura.lidas;
+    } else {
+      // Weiss: a Altenar diz se a página da lista é a última.
+      maisAntigas = !!leitura.maisPaginas;
+    }
     const ensaio = !state[key] && !msg.confirmar;
     const plano = [];
     if (ensaio) store = soLeitura(store, plano);
+    else if (criar) await store.addMonitorAccount(account);
 
-    const moeda = String(account.currency || 'BRL').toUpperCase();
+    const moeda = String(account.currency || c.moeda).toUpperCase();
     const balance = leitura.saldos.find((s) => s.currency === moeda) || null;
     const n = await runCollector({ key, account, bets: leitura.bets, balance, store, state, rate: deps.rate || makeRates(deps.fetch),
       source: 'extensao', duvida: 'mais-parecida', now: deps.now });
 
     const resp = { ok: true, ensaio, primeira: !state[key], lidas: leitura.lidas, novas: n.novas, casadas: n.casadas, atualizadas: n.atualizadas,
       conferir: n.conferir, adiadas: n.adiadas, ignoradas: leitura.ignoradas, saldo: n.saldo, maisAntigas };
+    if (n.semMercado) resp.semMercado = n.semMercado;
+    if (n.mercados) resp.mercados = n.mercados;
+    if (criar) resp.contaNova = { name: account.name, currency: account.currency, banca: criar.banca, criada: !ensaio };
     const partes = [`${leitura.lidas} lidas`, `${n.novas} novas`, `${n.casadas} casadas com fichas existentes`, `${n.atualizadas} atualizadas`,
       `${n.conferir} para conferir`, `${n.adiadas} adiadas (sem cotação agora)`];
     Object.entries(leitura.ignoradas).forEach(([k, v]) => partes.push(`${v} ignoradas (${k})`));
-    log(`${ensaio ? 'SIMULAÇÃO (nada gravado). ' : ''}Stake, ${paginas.length} ${paginas.length === 1 ? 'página' : 'páginas'}: ${partes.join(' · ')}.`);
+    if (criar) partes.push(ensaio ? 'conta nova (criada ao confirmar)' : 'conta criada em Contas monitoradas');
+    if (n.mercados) partes.push(`${n.mercados} com o mercado completado`);
+    log(`${ensaio ? 'SIMULAÇÃO (nada gravado). ' : ''}${c.nome}, ${paginas.length} ${paginas.length === 1 ? 'página' : 'páginas'}: ${partes.join(' · ')}.`);
     if (ensaio) { resp.plano = linhasDoPlano(plano, leitura.bets); return resp; }
 
     // Avisos no Telegram iguais aos da Cloudbet (aposta nova, green/red, conferir, limites).
     const avisos = deps.avisos !== undefined ? deps.avisos
-      : openAvisos({ env: Object.assign({}, segredos, { MONITOR_AVISOS_ARQUIVO: path.join(base, 'avisos-stake.json') }), conta: 'Leitor da Stake', fetchFn: deps.telegramFetch, log });
+      : openAvisos({ env: Object.assign({}, segredos, { MONITOR_AVISOS_ARQUIVO: path.join(base, c.avisos) }), conta: `Leitor da ${c.nome}`, fetchFn: deps.telegramFetch, log });
     if (avisos) {
       try {
         const texto = await avisosDaColeta({ store, conta: account.name || account.house, n, primeira: !prev.full, state, now: deps.now || Date.now() });
@@ -219,7 +233,7 @@ export async function atender(msg, env = process.env, deps = {}) {
   }
 }
 
-// node stake.mjs --testar (fim do instalador): confere o login do app e a conta da Stake, mostrando na tela.
+// node stake.mjs --testar (fim do instalador): confere o login do app e as contas das casas, mostrando na tela.
 export async function testar(env = process.env, deps = {}) {
   const log = deps.log || console.log;
   try {
@@ -231,11 +245,15 @@ export async function testar(env = process.env, deps = {}) {
       log(`     Login do app: ok. Telegram: ${s.TELEGRAM_BOT_TOKEN && s.TELEGRAM_CHAT_ID ? 'ligado' : 'desligado'}.`);
     }
     const settings = await store.monitorSettings();
-    const stake = ((settings && settings.accounts) || []).filter((a) => a && /stake/i.test(a.house || ''));
-    const account = stake.find((a) => a.collector === 'extensao') || stake.find((a) => a.collector === 'robo');
-    if (!account) throw new SemContaError();
-    log(`     Conta da Stake no app: "${account.name || account.house}" (moeda ${account.currency || 'BRL'}).`);
-    if (account.collector !== 'extensao') log('     Dica: no app, troque o coletor dessa conta para "Extensão do Chrome" (Banca e dados → Contas monitoradas).');
+    for (const c of Object.values(CASAS)) {
+      const account = acharConta(settings, c.re, 'extensao');
+      if (!account) {
+        log(`     Conta da ${c.nome}: ainda não existe; vai ser criada na primeira leitura, quando você confirmar a simulação.`);
+        continue;
+      }
+      log(`     Conta da ${c.nome} no app: "${account.name || account.house}" (moeda ${account.currency || c.moeda}).`);
+      if (account.collector !== 'extensao') log(`     Dica: no app, troque o coletor dessa conta para "Extensão do Chrome" (Banca e dados → Contas monitoradas).`);
+    }
     return 0;
   } catch (e) {
     log('     ' + describe(e) + '.');

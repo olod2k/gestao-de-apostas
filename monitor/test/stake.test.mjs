@@ -226,21 +226,43 @@ test('leitor: recusada não entra, aposta repetida conta uma vez, saldo, torneio
    ------------------------------------------------------------------ */
 const lerExt = (f) => fs.readFileSync(path.join(EXT, f), 'utf8');
 
-test('extensão: só lê — sem acesso a sites, sem rede, só nas páginas de apostas da stake.com', () => {
+test('extensão: só lê — sem acesso a sites, sem rede, só nas páginas de apostas da stake.com, da duel.com e da weiss.bet', () => {
   const m = JSON.parse(lerExt('manifest.json'));
   assert.equal(m.manifest_version, 3);
   assert.deepEqual(m.permissions.slice().sort(), ['nativeMessaging', 'storage']);
   assert.equal(m.host_permissions, undefined, 'nenhum acesso a sites');
   assert.equal(m.optional_permissions, undefined);
-  assert.deepEqual(m.content_scripts.map((c) => c.matches), [['https://stake.com/*my-bets/sports*']]);
+  assert.deepEqual(m.content_scripts.map((c) => [c.matches, c.js, c.world || 'ISOLATED']), [
+    [['https://stake.com/*my-bets/sports*'], ['leitor.js'], 'ISOLATED'],
+    [['https://duel.com/sports*'], ['duel-pagina.js'], 'MAIN'],
+    [['https://duel.com/sports*'], ['duel.js'], 'ISOLATED'],
+    [['https://weiss.bet/*'], ['weiss-pagina.js'], 'MAIN'],
+    [['https://weiss.bet/*'], ['weiss.js'], 'ISOLATED'],
+  ]);
   assert.match(m.content_security_policy.extension_pages, /connect-src 'none'/, 'fundo e janela não podem abrir conexão nenhuma');
-  for (const f of ['leitor.js', 'fundo.js', 'popup.js']) {
-    const src = lerExt(f).replace(/\/\/.*$/gm, '');
-    assert.doesNotMatch(src, /\bfetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon|EventSource|\beval\s*\(|new Function|innerHTML|insertAdjacentHTML|document\.write|importScripts|chrome\.(scripting|debugger|cookies|webRequest)|\.click\s*\(|\.submit\s*\(|dispatchEvent/,
+  const semComentario = (f) => lerExt(f).replace(/\/\/.*$/gm, '');
+  for (const f of ['leitor.js', 'fundo.js', 'popup.js', 'duel.js', 'weiss.js']) {
+    assert.doesNotMatch(semComentario(f), /\bfetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon|EventSource|\beval\s*\(|new Function|innerHTML|insertAdjacentHTML|document\.write|importScripts|chrome\.(scripting|debugger|cookies|webRequest)|\.submit\s*\(|dispatchEvent/,
       `${f} não pode pedir nada à internet nem mexer na página`);
   }
-  // o leitor não altera a página: só lê
-  assert.doesNotMatch(lerExt('leitor.js'), /appendChild|\.remove\(|setAttribute|\.value\s*=|textContent\s*=/);
+  for (const f of ['leitor.js', 'fundo.js', 'popup.js']) assert.doesNotMatch(semComentario(f), /\.click\s*\(/, `${f} não clica em nada`);
+  // Duel: um único clique, no filtro "All" da lista de apostas (a lista "Open" é a que abre sozinha)
+  assert.deepEqual(semComentario('duel.js').match(/\.click\s*\(/g), ['.click(']);
+  assert.match(semComentario('duel.js'), /todas\.click\(\)/);
+  // Weiss: um único clique, na aba "Processado" do histórico (a aba "Aberto" é a que abre sozinha)
+  assert.deepEqual(semComentario('weiss.js').match(/\.click\s*\(/g), ['.click(']);
+  assert.match(semComentario('weiss.js'), /aba\.click\(\)/);
+  // os leitores não alteram a página: só leem
+  for (const f of ['leitor.js', 'duel.js', 'weiss.js']) assert.doesNotMatch(lerExt(f), /appendChild|\.remove\(|setAttribute|\.value\s*=|textContent\s*=/);
+  // as partes que rodam dentro da página (Duel e Weiss) só olham as respostas que a página recebeu: não pedem nada e
+  // devolvem à página o pedido original
+  for (const f of ['duel-pagina.js', 'weiss-pagina.js']) {
+    const pag = semComentario(f);
+    assert.doesNotMatch(pag, /new\s+(window\.)?(XMLHttpRequest|Pedido)\b|\bfetch\s*\(|WebSocket|sendBeacon|EventSource|\beval\s*\(|new Function|innerHTML|document\.write|\.click\s*\(|\.send\s*\(|chrome\.|localStorage|document\.cookie/, f);
+    assert.match(pag, /Reflect\.apply\(fetchDaPagina, this, arguments\)/, f);
+    assert.match(pag, /Reflect\.apply\(abrir, this, arguments\)/, f);
+    assert.match(pag, /return resposta;/, f);
+  }
 });
 
 test('extensão: o ID fixo (chave do manifest) é o mesmo que o instalador autoriza', () => {
@@ -428,12 +450,17 @@ test('trava: uma leitura por vez; trava de processo que já morreu é ignorada',
   (await travar(arq))();
 });
 
-test('conferência do instalador: login e conta da Stake', async () => {
+test('conferência do instalador: login e contas da Stake e da Duel', async () => {
   const logs = [];
   assert.equal(await testar({}, { store: memStore({ settings: { accounts: [ACC] } }), log: (m) => logs.push(m) }), 0);
   assert.match(logs.join('\n'), /Conta da Stake no app: "Stake principal"/);
+  assert.match(logs.join('\n'), /Conta da Duel: ainda não existe; vai ser criada na primeira leitura/);
   const logs2 = [];
   assert.equal(await testar({}, { store: memStore({ settings: { accounts: [Object.assign({}, ACC, { collector: 'robo' })] } }), log: (m) => logs2.push(m) }), 0);
   assert.match(logs2.join('\n'), /Extensão do Chrome/);
-  assert.equal(await testar({}, { store: memStore({ settings: null }), log: () => {} }), 1);
+  // sem nenhuma conta, as duas vão ser criadas; sem o login do app guardado, falha
+  assert.equal(await testar({}, { store: memStore({ settings: null }), log: () => {} }), 0);
+  const logs3 = [];
+  assert.equal(await testar({}, { segredos: () => ({}), log: (m) => logs3.push(m) }), 1);
+  assert.match(logs3.join('\n'), /login do app/);
 });

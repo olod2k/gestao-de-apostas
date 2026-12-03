@@ -139,6 +139,17 @@ export function openRestStore({ uid, idToken, fetchFn = globalThis.fetch, projec
       return new Set((await batchGet(ids.map((id) => 'tombstones/' + id))).map((d) => d.id));
     },
     async balance(accountId) { return getDoc('balances/' + accountId); },
+    // Conta nova em Contas monitoradas (casa que ainda não tinha conta, fase 5). Grava na hora e só o campo "accounts",
+    // mantendo as outras contas e o resto do documento.
+    async addMonitorAccount(conta) {
+      const atual = (await getDoc('settings/monitor')) || {};
+      const contas = Array.isArray(atual.accounts) ? atual.accounts : [];
+      if (contas.some((a) => a && a.id === conta.id)) return;
+      await call('POST', `${root}:commit`, { writes: [{
+        update: { name: name('settings/monitor'), fields: { accounts: toValue([...contas, conta]) } },
+        updateMask: { fieldPaths: ['accounts'] },
+      }] });
+    },
 
     create(bet) { ops.push({ update: { name: name('bets/' + bet.id), fields: toFields(bet) } }); },
     // Campo que está na máscara mas não vem em "fields" é apagado (é assim que a API REST apaga campo).

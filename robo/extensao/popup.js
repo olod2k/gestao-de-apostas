@@ -1,14 +1,27 @@
 // Janela do botão da extensão. Só conversa com o fundo.js (sem rede: a política da extensão proíbe).
 'use strict';
 const $ = (id) => document.getElementById(id);
-const pedir = (acao) => chrome.runtime.sendMessage({ tipo: 'popup', acao });
+const pedir = (acao, casa) => chrome.runtime.sendMessage({ tipo: 'popup', acao, casa });
 const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+
+const COMO = {
+  stake: 'Abre Minhas apostas na stake.com (em aberto e depois encerradas).',
+  duel: 'Abre My Bets na duel.com/sports e mostra todas (o filtro "All"). Para incluir apostas mais antigas, role a lista da Duel até o fim.',
+  weiss: 'Abre Minhas apostas na weiss.bet (Processado e Aberto, últimos 10 dias). Para apostas mais antigas, mude a data inicial na própria lista; para o mercado entrar na ficha, abra a aposta na lista.',
+};
+const DICA_MAIS = {
+  stake: 'Se quiser incluir mais apostas antigas antes de gravar, use "Ler apostas mais antigas"; elas entram nesta mesma simulação.',
+  duel: 'Se quiser incluir mais apostas antigas antes de gravar, role a lista da Duel até o fim; elas entram nesta mesma simulação.',
+  weiss: 'Se quiser incluir mais apostas antigas antes de gravar, mude a data inicial na lista da Weiss (e passe as páginas); elas entram nesta mesma simulação. Aposta aberta na lista leva o mercado junto.',
+};
 
 function quando(em) {
   const d = new Date(em);
   return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ' às ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 }
-function nomePagina(p) {
+function nomePagina(casa, p) {
+  if (casa === 'duel') return /todas/.test(p || '') ? 'todas as apostas' : 'em aberto';
+  if (casa === 'weiss') return /processadas/.test(p || '') ? 'em aberto e processadas' : 'em aberto';
   const m = /[?&]page=(\d+)/.exec(p || '');
   if (/\/settled/.test(p || '')) return 'encerradas' + (m ? `, página ${Number(m[1]) + 1}` : '');
   return 'em aberto';
@@ -25,29 +38,43 @@ function resumo(r) {
   if (!r.novas && !r.casadas && !r.atualizadas) partes.push('nada mudou no app');
   return partes.join(' · ');
 }
+function diagTexto(d) {
+  if (!d) return '';
+  if (d.scripts !== undefined) return `Detalhes técnicos: ${d.scripts} blocos, ${d.graphql} do site, ${d.comUsuario} da conta (${(d.campos || []).join(', ') || 'nenhum campo'})`;
+  if (d.listas !== undefined) return `Detalhes técnicos: ${d.respostas || 0} respostas, ${d.listas} listas, menu ${d.menu ? 'lido' : 'não lido'}, ${d.cliques || 0} de 2 abas clicadas, ${d.motivo || ''}`;
+  return `Detalhes técnicos: ${d.respostas || 0} listas recebidas, filtro All ${d.filtroTodas ? 'lido' : 'não lido'}${d.clicouTodas ? ' (clicado)' : ''}, ${d.motivo || ''}`;
+}
 
-function mostrar({ ultimo, pendentes }) {
-  $('ultimo').hidden = !ultimo;
-  $('simulacao').hidden = true;
+function mostrar(casa, el, { nome, ultimo, pendentes }) {
+  const q = (c) => el.querySelector('.' + c);
+  q('titulo').textContent = nome;
+  q('ler').textContent = `Ler minhas apostas da ${nome}`;
+  q('como').textContent = COMO[casa] || '';
+  q('ultimo').hidden = !ultimo;
+  q('simulacao').hidden = true;
   if (!ultimo) return;
   const r = ultimo.r || {};
-  $('quando').textContent = `${quando(ultimo.em)} · ${nomePagina(ultimo.pagina)}`;
-  $('erro').hidden = r.ok !== false;
-  $('erro').textContent = r.erro || '';
-  $('diag').hidden = !r.diag;
-  $('diag').textContent = r.diag ? `Detalhes técnicos: ${r.diag.scripts} blocos, ${r.diag.graphql} do site, ${r.diag.comUsuario} da conta (${(r.diag.campos || []).join(', ') || 'nenhum campo'})` : '';
-  $('resumo').textContent = r.ok ? (r.ensaio ? 'Simulação pronta (veja abaixo).' : resumo(r)) : '';
-  $('mais').hidden = !(r.ok && r.maisAntigas);
-  if (r.ok && r.maisAntigas) $('mais').textContent = 'Ler apostas mais antigas (próxima página)';
+  q('quando').textContent = `Última leitura: ${quando(ultimo.em)} · ${nomePagina(casa, ultimo.pagina)}`;
+  q('erro').hidden = r.ok !== false;
+  q('erro').textContent = r.erro || '';
+  q('diag').hidden = !r.diag;
+  q('diag').textContent = diagTexto(r.diag);
+  q('resumo').textContent = r.ok ? (r.ensaio ? 'Simulação pronta (veja abaixo).' : resumo(r)) : '';
+  const mais = casa === 'stake' && r.ok && (r.maisAntigas || (r.ensaio && pendentes));
+  q('mais').hidden = !mais;
+  if (casa === 'duel' && r.ok && r.maisAntigas) q('resumo').textContent += ' · Há apostas mais antigas: role a lista da Duel até o fim para lê-las.';
+  if (casa === 'weiss' && r.ok && r.maisAntigas) q('resumo').textContent += ' · A lista da Weiss tem mais páginas: passe para a próxima na própria lista para lê-las.';
+  if (casa === 'weiss' && r.ok && r.semMercado) q('resumo').textContent += ` · ${plural(r.semMercado, 'aposta ainda sem mercado', 'apostas ainda sem mercado')}: abra-as na lista da Weiss para o mercado entrar na ficha.`;
 
   if (r.ok && r.ensaio && pendentes) {
-    $('simulacao').hidden = false;
-    $('mais').hidden = false;
+    q('simulacao').hidden = false;
+    q('sim-dica').textContent = DICA_MAIS[casa] || '';
+    q('sim-conta').textContent = r.contaNova ? `A conta "${r.contaNova.name}" (${r.contaNova.currency}, banca "${r.contaNova.banca}") vai ser criada em Contas monitoradas.` : '';
     const ligadas = (r.plano || []).filter((l) => l.tipo === 'liga').length;
     const novas = (r.plano || []).filter((l) => l.tipo === 'nova').length;
-    $('sim-resumo').textContent = `${plural(ligadas, 'aposta ligada a ficha que você já tem', 'apostas ligadas a fichas que você já tem')}, ` +
+    q('sim-resumo').textContent = `${plural(ligadas, 'aposta ligada a ficha que você já tem', 'apostas ligadas a fichas que você já tem')}, ` +
       `${plural(novas, 'ficha nova', 'fichas novas')}, ${plural(r.conferir || 0, 'para conferir', 'para conferir')}.`;
-    const ul = $('sim-lista');
+    const ul = q('sim-lista');
     ul.textContent = '';
     for (const l of r.plano || []) {
       const li = document.createElement('li');
@@ -64,21 +91,35 @@ function mostrar({ ultimo, pendentes }) {
   }
 }
 
-async function atualizar() { mostrar(await pedir('estado')); }
-
-$('ler').addEventListener('click', async () => { await pedir('ler'); window.close(); });
-$('mais').addEventListener('click', async () => { await pedir('mais'); window.close(); });
-$('gravar').addEventListener('click', async () => {
-  $('gravar').disabled = true;
-  $('gravar').textContent = 'Gravando...';
-  await pedir('gravar');
-  $('gravar').disabled = false;
-  $('gravar').textContent = 'Está certo: gravar no app';
-  await atualizar();
-});
-$('descartar').addEventListener('click', async () => { await pedir('descartar'); await atualizar(); });
+async function atualizar() {
+  const estado = await pedir('estado');
+  const lugar = $('casas');
+  for (const casa of Object.keys(estado || {})) {
+    let el = lugar.querySelector(`[data-casa="${casa}"]`);
+    if (!el) {
+      el = $('modelo').content.firstElementChild.cloneNode(true);
+      el.dataset.casa = casa;
+      lugar.appendChild(el);
+      const q = (c) => el.querySelector('.' + c);
+      q('ler').addEventListener('click', async () => { await pedir('ler', casa); window.close(); });
+      q('mais').addEventListener('click', async () => { await pedir('mais', casa); window.close(); });
+      q('gravar').addEventListener('click', async () => {
+        q('gravar').disabled = true;
+        q('gravar').textContent = 'Gravando...';
+        await pedir('gravar', casa);
+        q('gravar').disabled = false;
+        q('gravar').textContent = 'Está certo: gravar no app';
+        await atualizar();
+      });
+      q('descartar').addEventListener('click', async () => { await pedir('descartar', casa); await atualizar(); });
+    }
+    mostrar(casa, el, estado[casa]);
+  }
+}
 
 atualizar();
 pedir('programa').then((r) => {
-  $('programa').textContent = r && r.ok ? 'Programa do PC: funcionando.' : 'Programa do PC: ' + ((r && r.erro) || 'não respondeu.');
+  // A versão 2 do programa é a que lê a Duel e a Weiss; a 1 (fase 4) só entende a Stake.
+  if (r && r.ok && !(Number(r.versao) >= 2)) $('programa').textContent = 'Programa do PC desatualizado: rode o instalador (instalar-stake.ps1) de novo antes de ler a Duel ou a Weiss.';
+  else $('programa').textContent = r && r.ok ? 'Programa do PC: funcionando.' : 'Programa do PC: ' + ((r && r.erro) || 'não respondeu.');
 });

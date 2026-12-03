@@ -108,4 +108,14 @@ test('Firestore REST + login (emuladores): regras valem, casa, cria, liquida, ap
   st = await get(`${U}/monitor/state`);
   assert.deepEqual(st.limites, { 'dia:b1': '2026-11-30' });
   assert.equal(st['cloudbet:acc-1'].full, true, 'estado do coletor preservado');
+
+  // fase 5: conta nova em Contas monitoradas (só o campo "accounts"; o resto do documento fica; sem duplicar)
+  await put(`${U}/settings/monitor`, { accounts: [account], chatId: '123' });
+  const duel = { id: 'acc-d', house: 'Duel', name: 'Duel principal', bankId: 'cripto', currency: 'USD', collector: 'extensao' };
+  await store.addMonitorAccount(duel);
+  await store.addMonitorAccount(duel);
+  const mon = await get(`${U}/settings/monitor`);
+  assert.deepEqual(mon.accounts, [account, duel]);
+  assert.equal(mon.chatId, '123');
+  await assert.rejects(openRestStore({ uid: 'outro', idToken: session.idToken }).addMonitorAccount(duel), (e) => e instanceof FirestoreRestError && e.status === 403);
 });

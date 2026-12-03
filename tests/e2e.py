@@ -104,6 +104,11 @@ async def main():
         await pg.click('#acc-new'); await pg.fill('#acc-house', 'Stake'); await pg.fill('#acc-name', 'Cloudbet principal'); await pg.click('#acc-save'); await pg.wait_for_timeout(100)
         confere('nome de conta repetido é recusado', 'Já existe' in (await pg.text_content('#acc-status')))
         confere('Stake sugere o coletor "Extensão do Chrome"', await pg.input_value('#acc-collector') == 'extensao')
+        for casa in ('Duel', 'Weiss'):  # fase 5: lidas pela mesma extensão
+            await pg.fill('#acc-house', 'Cloudbet'); await pg.wait_for_timeout(30)
+            await pg.fill('#acc-house', casa); await pg.wait_for_timeout(50)
+            confere(f'{casa} sugere o coletor "Extensão do Chrome"', await pg.input_value('#acc-collector') == 'extensao')
+        await pg.fill('#acc-house', 'Stake'); await pg.wait_for_timeout(50)
         await pg.fill('#acc-name', 'Stake principal'); await pg.click('#acc-save'); await pg.wait_for_timeout(200)
         mon = await pg.evaluate("JSON.parse(localStorage.getItem('apostas_settings_v2')).monitor")
         print('monitor', mon)

@@ -1,13 +1,14 @@
-﻿# Instala a leitura da Stake pelo Chrome (fase 4 do docs/monitor.md).
-# A Stake barra navegador controlado por programa, então quem lê é uma extensão no SEU Chrome: quando você abre
-# "Minhas apostas" na stake.com, ela copia as apostas que a página já mostra e passa para um programa deste PC, que grava
-# no app (igual ao coletor da Cloudbet: casa com as fichas que você já tem, "conferir" na dúvida, avisos no Telegram).
-# A extensão não faz nenhum pedido à Stake: não aposta, não saca, não muda nada. A senha da Stake não passa por ela.
+﻿# Instala a leitura pelo Chrome da Stake, da Duel e da Weiss (fases 4 e 5 do docs/monitor.md).
+# Essas casas são lidas por uma extensão no SEU Chrome (a Stake barra navegador controlado por programa; a Duel tem
+# antifraude que percebe robô; a Weiss entra pelo Google): quando você abre a página de apostas da casa, ela copia as
+# apostas que a página já recebeu e passa para um programa deste PC, que grava no app (igual ao coletor da Cloudbet:
+# casa com as fichas que você já tem, "conferir" na dúvida, avisos no Telegram).
+# A extensão não faz nenhum pedido às casas: não aposta, não saca, não muda nada. A senha das casas não passa por ela.
 #  1. copia o programa e a extensão para %LOCALAPPDATA%\GestaoApostas;
 #  2. login do app e Telegram (os mesmos do coletor da Cloudbet; só pergunta se ainda não estiverem guardados);
-#  3. registra o programa no Chrome (só a extensão "Leitor da Stake" pode chamá-lo);
+#  3. registra o programa no Chrome (só a extensão "Leitor de apostas" pode chamá-lo);
 #  4. tira o robô antigo da Stake (tarefa agendada, atalho e navegador próprio), se existir;
-#  5. confere o login e a conta da Stake no app e abre a página de extensões do Chrome para você carregar a extensão.
+#  5. confere o login e as contas das casas no app e abre a página de extensões do Chrome para você carregar a extensão.
 # Rodar de novo só atualiza os arquivos. -TrocarChaves pede o login do app de novo; -TrocarTelegram troca o bot.
 # Para tirar do PC: desinstalar-stake.ps1.
 param([switch]$TrocarChaves, [switch]$TrocarTelegram)
@@ -58,7 +59,7 @@ $manifesto = Join-Path $base 'stake-host.json'
 Set-Content -Path $bat -Encoding ASCII -Value "@echo off`r`n`"$node`" `"%~dp0monitor\stake.mjs`" %*`r`n"
 $json = [ordered]@{
     name = $hostNome
-    description = 'Gestão de Apostas: recebe as apostas da Stake lidas pela extensão e grava no app'
+    description = 'Gestão de Apostas: recebe as apostas da Stake, da Duel e da Weiss lidas pela extensão e grava no app'
     path = $bat
     type = 'stdio'
     allowed_origins = @("chrome-extension://$extensaoId/")
@@ -79,7 +80,7 @@ foreach ($item in @($atalho) + (@('navegador', 'node_modules', 'capturas', 'pack
 }
 Write-Host ($(if ($tirou) { '     Robô antigo removido.' } else { '     Nada para tirar.' }))
 
-Write-Host '5/5  Conferindo o login e a conta da Stake no app...'
+Write-Host '5/5  Conferindo o login e as contas das casas no app...'
 try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { }
 & $node (Join-Path $destMonitor 'stake.mjs') --testar
 $testeOk = $LASTEXITCODE -eq 0
@@ -93,10 +94,11 @@ Write-Host '  1. Na página de extensões que vai abrir, ligue "Modo do desenvol
 Write-Host '  2. Clique em "Carregar sem compactação" e escolha a pasta abaixo (o caminho já está copiado:'
 Write-Host '     cole com Ctrl+V na barra de endereço da janela e aperte Enter, depois "Selecionar pasta"):'
 Write-Host "     $destExtensao" -ForegroundColor Yellow
-Write-Host '  3. Fixe a extensão na barra: ícone de quebra-cabeça → alfinete ao lado de "Leitor da Stake".'
+Write-Host '  3. Fixe a extensão na barra: ícone de quebra-cabeça → alfinete ao lado de "Leitor de apostas".'
 Write-Host '  Se a extensão já estava carregada, só clique no botão de recarregar (seta redonda) dela.'
 Write-Host ''
-Write-Host 'Para ler: clique no ícone da extensão → "Ler minhas apostas da Stake". Na primeira vez ela só mostra uma'
-Write-Host 'simulação; confira e clique em "Está certo: gravar no app".'
+Write-Host 'Para ler: clique no ícone da extensão → "Ler minhas apostas da Stake" (ou da Duel, ou da Weiss). Na primeira'
+Write-Host 'vez de cada casa ela só mostra uma simulação; confira e clique em "Está certo: gravar no app". A Duel e a Weiss'
+Write-Host 'ainda não têm conta em Contas monitoradas: ela é criada sozinha quando você confirma a simulação.'
 if ($chrome) { Start-Process $chrome 'chrome://extensions' } else { Write-Host 'Abra o Chrome e digite chrome://extensions na barra de endereço.' }
 if (-not $testeOk) { Write-Host ''; Write-Host 'Atenção: a conferência acima falhou. Resolva o que ela pediu e rode o instalador de novo.' -ForegroundColor Yellow }

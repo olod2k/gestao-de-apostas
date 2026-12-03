@@ -12,10 +12,11 @@ Regras que valem para todas as fases:
 - **Toda automação roda em lugar gratuito:** GitHub Actions do repositório (que é público, onde os runners padrão não cobram minutos) ou o próprio PC do Lucas, pelo robô agendado.
 - **Nenhum serviço que peça cartão.** IA, bot e APIs entram só nas faixas gratuitas.
 - **Nenhum coletor aposta.** Todos só leem histórico e saldo. A única exceção é o módulo opcional de apostas automáticas, só na Cloudbet e pela API oficial. O robô do PC usa a sessão salva de cada casa e só usa a senha para entrar de novo quando a sessão cai.
+- **O robô nunca é disfarçado.** Se uma casa barra navegador controlado por programa, ela passa para a extensão no Chrome do Lucas, como a Stake.
 
 ## Arquitetura
 
-Três coletores gratuitos gravam no mesmo Firestore, e tudo o que o monitor mostra sai de lá. O monitor não depende de nenhuma ferramenta de fora: não há servidor pago, Cloud Functions nem bot de terceiros. As casas sem API são lidas por um robô agendado no próprio PC.
+Três coletores gratuitos gravam no mesmo Firestore, e tudo o que o monitor mostra sai de lá. O monitor não depende de nenhuma ferramenta de fora: não há servidor pago, Cloud Functions nem bot de terceiros. As casas sem API são lidas por um robô agendado no próprio PC ou, se a casa barrar robô (a Stake barra), por uma extensão no Chrome do Lucas.
 
 &#91;embedded content: fluxo do monitor · 4 fontes, 4 coletores, 1 banco\]
 
@@ -54,14 +55,16 @@ Regras de gravação:
 
 ## Coletores por casa
 
-Cada casa a que você der acesso vira uma conta em `settings/monitor`, com o seu coletor. A regra é a mesma para todas: API oficial, se a casa tiver; senão, o robô agendado no PC. Todos os coletores gravam no formato da seção anterior.
+Cada casa a que você der acesso vira uma conta em `settings/monitor`, com o seu coletor. A regra é a mesma para todas: API oficial, se a casa tiver; senão, o robô agendado no PC; se a casa barrar o robô, a extensão no Chrome do Lucas. Todos os coletores gravam no formato da seção anterior.
+
+**Regra para as próximas casas:** primeiro tentar o robô. Se a casa barrar navegador automático (página de bloqueio, "acesso negado", captcha que não carrega), usar a extensão, como na Stake. O robô **nunca** é disfarçado para passar pela proteção da casa: isso seria burlar o anti-robô e arriscaria a conta.
 
 | Casa | Coletor | Roda onde e quando | Pega apostas feitas no celular? |
 | --- | --- | --- | --- |
 | Cloudbet | API oficial | PC, a cada 15 min enquanto ligado (a Cloudbet bloqueia servidores fora do Brasil) | Sim |
 | Stake | Extensão no Chrome do Lucas (a Stake barra robô) | PC, quando o Lucas clica em "Ler minhas apostas" na extensão | Sim, na próxima leitura |
-| Duel, Weiss | Robô agendado (se a casa barrar robô, extensão como a da Stake) | PC, ao ligar e a cada 30 min enquanto ligado | Sim, na próxima verificação com o PC ligado |
-| Qualquer casa nova | API, se houver; senão, robô | Actions ou PC | Sim |
+| Duel, Weiss | Extensão no Chrome do Lucas, a mesma da Stake (Duel: escolha do Lucas, por causa do antifraude; Weiss: o login é pelo Google) | PC, quando o Lucas clica em "Ler minhas apostas" na extensão | Sim, na próxima leitura |
+| Qualquer casa nova | API, se houver; senão, robô; se barrar robô, extensão | Actions ou PC | Sim |
 | Casa ainda sem coletor | Print do bilhete + IA | App (celular ou PC) | Sim |
 
 ### Cloudbet: API oficial, pelo PC
@@ -80,12 +83,24 @@ Cada casa a que você der acesso vira uma conta em `settings/monitor`, com o seu
 - Na primeira leitura nada é gravado: a extensão mostra a simulação (fichas `imp_` reconhecidas, fichas novas, "conferir") e o Lucas confirma.
 - Limite: uma aposta feita no celular só entra quando o Lucas abre a extensão no PC. Não existe "Stake parada" no resumo, porque a leitura depende dele.
 
-### Duel e Weiss: robô agendado no PC
+### Duel e Weiss: a mesma extensão no Chrome do Lucas
+
+- **Teste do robô (2/dez/2026):** as duas casas abriram normalmente num navegador controlado por programa, sem disfarce (páginas públicas, sem bloqueio). Mesmo assim:
+  - **Duel:** o Lucas escolheu a extensão. A Duel carrega um antifraude (SEON) que percebe navegador controlado e poderia marcar a conta.
+  - **Weiss:** a conta do Lucas entra pelo Google. Na janela do robô, o botão do Google abre a página de login do Google normalmente, mas o Google costuma recusar o login em navegador controlado por programa, e isso só aparece depois de digitar o e-mail (o Claude não digita). Até o Lucas testar, a Weiss fica na extensão, que funciona com certeza. Se o Google aceitar, a Weiss pode ir para o robô agendado (automático, sem clicar).
+- A parte de esportes das duas é de outras empresas, embutida na página: BetBy na Duel (`*.sptpub.com`) e Altenar na Weiss (`*.biahosted.com`). A lista de apostas não vem no HTML (como na Stake): a página pede depois de abrir. Por isso a extensão tem, nessas duas casas, um trecho que roda dentro da página (`duel-pagina.js`, `weiss-pagina.js`, "mundo" da página) e só copia as respostas que a própria página recebeu: a lista "My Bets" (`/my_bets/list`) na Duel; o histórico (`widgetBetHistory`), o detalhe de uma aposta (`WidgetGetBetDetails`) e o menu de esportes na Weiss. Não faz pedido nenhum e a página recebe exatamente a resposta original.
+- **Duel:** o botão abre `duel.com/sports?bt-path=/bets` (lista "Open"); a extensão clica **uma vez** no filtro "All" da própria lista para virem também as liquidadas. Para apostas mais antigas, o Lucas rola a lista até o fim (cada 15 a mais vão num novo envio). Moeda das apostas: dólar ("$").
+- **Weiss:** o botão abre `weiss.bet/pt-br/sport/betHistory` (a Weiss lembra a última aba aberta, e clicar na aba que já está aberta não faz nada); a extensão clica em **"Processado"** e depois em **"Aberto"** da própria lista. A lista mostra os últimos 10 dias: para apostas mais antigas, o Lucas muda a data inicial na própria lista e passa as páginas. O mercado só vem quando a aposta é aberta na lista (detalhe); ficha criada sem mercado é completada numa leitura seguinte em que o Lucas abrir a aposta (se ele ainda não tiver escrito um). Moeda: USDT (a Altenar escreve "UST").
+- Conta em Contas monitoradas: se ainda não existir, o programa do PC cria na confirmação da primeira leitura ("Duel principal" em USD, "Weiss principal" em USDT, coletor "Extensão do Chrome", na banca das outras contas monitoradas). A simulação mostra antes qual conta vai ser criada.
+- Os mesmos cuidados da Stake: só leitura, nenhuma senha guardada (usa o login que já está no Chrome), primeira leitura em simulação, cassino nunca entra (não vem nessas listas), turfe contado e ignorado.
+
+### Robô agendado no PC (casas que aceitarem)
 
 - Programa em Node com Playwright, na pasta `robo/` do repositório. Um instalador cria a tarefa no Agendador de Tarefas do Windows: roda quando o PC liga e a cada 30 min enquanto ele estiver ligado. O Lucas não precisa abrir o Chrome nem os sites.
-- Usa um navegador próprio, invisível e separado do Chrome do Lucas, com as sessões das casas salvas no PC. Entra em uma casa por vez, abre o histórico e o saldo e lê as respostas que o site recebe (na Stake, as do endpoint GraphQL `/_api/graphql`). Grava no Firestore só o que mudou.
+- Usa um navegador próprio, invisível e separado do Chrome do Lucas, com as sessões das casas salvas no PC. Entra em uma casa por vez, abre o histórico e o saldo e lê as respostas que o site recebe. Grava no Firestore só o que mudou.
 - Nada se perde com o PC desligado: o histórico traz tudo, então uma aposta feita no celular entra na próxima verificação, já com o resultado se tiver liquidado.
-- O acesso sai da internet de casa, com IP brasileiro. Por isso a Stake e as casas sem API ficam no robô, e não no Actions.
+- O acesso sai da internet de casa, com IP brasileiro. Por isso as casas sem API ficam no PC (robô ou extensão), e não no Actions.
+- O robô não se disfarça de navegador comum. Se a casa recusar o robô, ela vai para a extensão no Chrome, como a Stake.
 - **Modo configuração:** abre uma janela visível para o Lucas entrar na casa uma vez (a sessão fica salva). Na mesma janela, grava as respostas da casa num arquivo, que vai para o Claude Code escrever o leitor de uma casa nova. O Lucas não edita código.
 - **Sessão caída ou código pedido:** se a senha da casa estiver salva, o robô tenta entrar de novo sozinho. Se a casa pedir código ou captcha, ele marca isso no Firestore e avisa no Telegram.
 - Login no Firebase pela API REST, com o e-mail e a senha do app. A cada verificação, o robô grava a hora em `monitor/state`, para o alerta de robô parado.
@@ -127,7 +142,7 @@ O repositório é público: qualquer um pode ver o código, mas os segredos e os
 - **App Check:** se a exigência for aplicada no Firestore, o robô para de gravar. A exigência fica só no AI Logic.
 - **A chave de Trading da Cloudbet também permite apostar.** O coletor usa só os endpoints de leitura (histórico, status e saldo). Só o módulo opcional de apostas automáticas usa o de apostar.
 - **Sessões e senhas das casas ficam só no PC.** As sessões ficam na pasta de perfil do robô; as senhas, se o Lucas quiser salvar, no Gerenciador de Credenciais do Windows. Nada disso vai para o repositório, o Firestore ou o GitHub.
-- **Extensão da Stake só lê.** Ela não tem acesso a sites (sem `host_permissions`), a política dela bloqueia qualquer conexão (`connect-src 'none'`) e o leitor só roda em `stake.com/*my-bets/sports*`. Não guarda senha nem sessão: usa o login que já está no Chrome. Só ela (ID fixo pela chave do manifest) pode chamar o programa do PC.
+- **A extensão só lê.** Ela não tem acesso a sites (sem `host_permissions`), a política dela bloqueia qualquer conexão (`connect-src 'none'`) e os leitores só rodam em `stake.com/*my-bets/sports*`, `duel.com/sports*` e `weiss.bet`. Na Duel e na Weiss, o trecho de dentro da página só observa as respostas que a página recebeu (não pede nada, não muda pedido nem resposta), e os únicos cliques são nos filtros da própria lista de apostas ("All" na Duel; "Processado" e "Aberto" na Weiss), só quando a leitura começa pelo botão da extensão. Não guarda senha nem sessão: usa o login que já está no Chrome. Só ela (ID fixo pela chave do manifest) pode chamar o programa do PC.
 
 ## Orçamento das cotas gratuitas
 
@@ -162,8 +177,9 @@ Sete fases e uma reserva, cada uma útil sozinha, indo da mais segura à mais tr
    - Pronto quando: uma aposta feita no celular na Stake aparece no app na próxima vez que o Lucas clicar em "Ler minhas apostas" no Chrome do PC, sem duplicar as fichas `imp_`.
    - Situação (2/dez/2026): extensão (`robo/extensao`), programa do PC (`monitor/stake.mjs`, `monitor/stake-leitor.mjs`), instalador (`robo/instalar-stake.ps1`) e testes prontos. O caminho todo (página, extensão, programa do PC, simulação, gravar) foi testado num Edge de teste com uma página falsa e banco falso. Falta o primeiro uso real com a conta do Lucas.
    - Descoberto no caminho: a Stake recusa navegador controlado (invisível ou visível, com ou sem o WARP), e o captcha do login também. O WARP não muda o país (a Cloudflare continua vendo BR) e não é preciso para a Stake.
-5. **Duel, Weiss e as próximas casas.** O Lucas usa o modo configuração em cada casa, e o Claude Code escreve o leitor. O mesmo caminho vale para qualquer casa adicionada depois.
+5. **Duel, Weiss e as próximas casas.** Duel (duel.com/sports) e Weiss (weiss.bet): primeiro testar se a casa aceita o robô; se barrar navegador automático, usar a extensão, como na Stake, sem nunca disfarçar o robô. O Lucas usa o modo configuração em cada casa, e o Claude Code escreve o leitor. Mesmos cuidados da Stake: só leitura, sem guardar a senha da casa, primeira leitura em simulação, cassino ignorado. O mesmo caminho vale para qualquer casa adicionada depois.
    - Pronto quando: o teste da fase 4 passa em cada casa nova.
+   - Situação (2/dez/2026): Duel e Weiss pela extensão (`duel-pagina.js`/`duel.js`, `weiss-pagina.js`/`weiss.js`), leitores (`monitor/duel-leitor.mjs`, `monitor/weiss-leitor.mjs`), o mesmo programa do PC (`monitor/stake.mjs`, agora para as três casas) e testes prontos. Testado: a extensão de verdade num Edge de teste (ID fixo, a parte de dentro da página pegou uma resposta real da Altenar) e, na Weiss logada, os dois cliques nas abas trazendo as duas listas. Nenhum endereço precisou do DNS público (a internet do Lucas resolve duel.com, weiss.bet, sptpub.com e biahosted.com). Falta o primeiro uso real com a conta do Lucas e, se ele quiser, o teste do login do Google na janela do robô (Weiss).
 6. **Conciliação de saldo.** Comparação da variação de saldo por conta, com alerta.
    - Pronto quando: um depósito não registrado gera alerta.
 7. **Menu Compartilhar.** `share_target` no manifest e no `sw.js`.
@@ -223,4 +239,4 @@ Nenhum risco abaixo gera custo; o pior caso é uma fonte parar de chegar até o 
 | Termos de uso das casas sobre automação | aviso ou limitação na conta | o robô só lê histórico e saldo, nunca aposta, verifica no máximo a cada 30 min, uma casa por vez, da internet de casa |
 | A faixa gratuita do Gemini muda | a leitura de print falha | o app já tenta os modelos reservas (`AI_MODELS`), e colar a linha de outra IA continua funcionando |
 
-**Em aberto:** os endereços exatos da Duel e da Weiss, para o robô acessar só esses sites, e se elas também barram robô. A Stake é a stake.com, com saldo em reais.
+**Endereços das casas:** stake.com (saldo em reais), duel.com/sports e weiss.bet. Coletores e extensão pedem permissão só nesses sites.

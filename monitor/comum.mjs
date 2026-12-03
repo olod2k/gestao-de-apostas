@@ -170,9 +170,12 @@ const dec = (v) => { const [s, id] = String(v || '').split('|'); return { s, id:
 // duvida: o que fazer quando várias fichas parecem ser a mesma aposta. 'nova' (padrão, Cloudbet): cria a ficha do
 // coletor com "conferir". 'mais-parecida' (robô da Stake): liga à mais parecida com "conferir", sem criar ficha.
 export async function runCollector({ key, account, bets, balance, store, rate, state, source = 'api', duvida = 'nova', now = Date.now() }) {
-  const n = { novas: 0, casadas: 0, conferir: 0, atualizadas: 0, adiadas: 0, ignoradas: 0, saldo: false, eventos: [] };
+  const n = { novas: 0, casadas: 0, conferir: 0, atualizadas: 0, adiadas: 0, ignoradas: 0, mercados: 0, semMercado: 0, saldo: false, eventos: [] };
   state = state || await store.state();
   const seen = Object.assign({}, (state[key] && state[key].seen) || {});
+  // Fichas do coletor criadas sem mercado (Weiss: o mercado só chega quando a aposta é aberta na lista). Quando ele
+  // aparecer numa leitura seguinte, entra na ficha, se ela ainda estiver sem mercado.
+  const faltaMercado = Object.assign({}, (state[key] && state[key].faltaMercado) || {});
   const fixedId = (extId) => `ext-${slug(account.house)}-${String(extId).replace(/\//g, '_')}`;
   const rateOrNull = async (b) => {
     try { return { r: await rate(b.currency, b.placedAt) }; }
@@ -313,10 +316,23 @@ export async function runCollector({ key, account, bets, balance, store, rate, s
       // Mais de uma ficha parecida, sem cotação ou leitor em dúvida: entra com o selo "conferir".
       if (cands.length > 1 || !r || b.review) { bet.review = 'conferir'; n.conferir++; }
       store.create(bet);
+      if (!bet.market) faltaMercado[b.extId] = 1;
       seen[b.extId] = enc(b.status, '');
       n.novas++;
       n.eventos.push({ tipo: 'nova', conferir: !!bet.review, ficha: bet });
     }
+  }
+
+  // Mercado que faltava em ficha do coletor (não mexe se o Lucas já escreveu um).
+  const completar = bets.filter((b) => b.market && faltaMercado[b.extId] && seen[b.extId]);
+  if (completar.length) {
+    const ids = completar.map((b) => { const { id } = dec(seen[b.extId]); return id === '-' ? null : id || fixedId(b.extId); });
+    const docs = await store.getBets(ids.filter(Boolean));
+    completar.forEach((b, i) => {
+      const d = ids[i] && docs.get(ids[i]);
+      if (d && !d.market && !d.deletedAt) { store.update(ids[i], { market: b.market, updatedAt: now }); n.mercados++; }
+      if (!ids[i] || d) delete faltaMercado[b.extId];
+    });
   }
 
   // Saldo: grava só quando muda.
@@ -328,8 +344,9 @@ export async function runCollector({ key, account, bets, balance, store, rate, s
     n.saldo = true;
   }
 
+  n.semMercado = Object.keys(faltaMercado).length;
   // "at" também serve para o alerta de coletor parado (fase 3).
-  store.saveState(key, { at: now, full: true, seen });
+  store.saveState(key, Object.assign({ at: now, full: true, seen }, Object.keys(faltaMercado).length ? { faltaMercado } : {}));
   await store.commit();
   return n;
 }

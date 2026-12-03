@@ -2,34 +2,41 @@
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8">
-  <title>Leitor da Stake</title>
+  <title>Leitor de apostas</title>
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <h1>Gestão de Apostas · Stake</h1>
-  <button id="ler" class="principal">Ler minhas apostas da Stake</button>
-  <p class="dica">Abre Minhas apostas na stake.com (em aberto e depois encerradas). A extensão só lê o que a página mostra.</p>
-
-  <section id="ultimo" hidden>
-    <h2>Última leitura</h2>
-    <p id="quando"></p>
-    <p id="resumo"></p>
-    <p id="erro" class="erro" hidden></p>
-    <p id="diag" class="diag" hidden></p>
-    <button id="mais" hidden>Ler apostas mais antigas</button>
-  </section>
-
-  <section id="simulacao" hidden>
-    <h2>Primeira leitura: simulação</h2>
-    <p>Nada foi gravado ainda. Confira se as apostas que você já tinha no app foram reconhecidas:</p>
-    <p id="sim-resumo"></p>
-    <ul id="sim-lista"></ul>
-    <p class="dica">Se quiser incluir mais apostas antigas antes de gravar, use "Ler apostas mais antigas"; elas entram nesta mesma simulação.</p>
-    <button id="gravar" class="principal">Está certo: gravar no app</button>
-    <button id="descartar">Descartar</button>
-  </section>
-
+  <h1>Gestão de Apostas · Leitor de apostas</h1>
+  <p class="dica">A extensão só lê o que a página da casa mostra: não aposta, não saca, não muda nada.</p>
+  <div id="casas"></div>
   <p id="programa" class="diag"></p>
+
+  <template id="modelo">
+    <section class="casa">
+      <h2 class="titulo"></h2>
+      <button class="ler principal"></button>
+      <p class="dica como"></p>
+
+      <div class="ultimo" hidden>
+        <p class="quando"></p>
+        <p class="resumo"></p>
+        <p class="erro" hidden></p>
+        <p class="diag" hidden></p>
+        <button class="mais" hidden>Ler apostas mais antigas</button>
+      </div>
+
+      <div class="simulacao" hidden>
+        <h3>Primeira leitura: simulação</h3>
+        <p>Nada foi gravado ainda. Confira se as apostas que você já tinha no app foram reconhecidas:</p>
+        <p class="sim-conta"></p>
+        <p class="sim-resumo"></p>
+        <ul class="sim-lista"></ul>
+        <p class="dica sim-dica"></p>
+        <button class="gravar principal">Está certo: gravar no app</button>
+        <button class="descartar">Descartar</button>
+      </div>
+    </section>
+  </template>
   <script src="popup.js"></script>
 </body>
 </html>

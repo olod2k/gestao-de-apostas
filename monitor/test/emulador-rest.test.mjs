@@ -102,6 +102,18 @@ test('Firestore REST + login (emuladores): regras valem, casa, cria, liquida, ap
   assert.deepEqual(await store.setting('limits'), { stopDay: 5, stopWeek: 0, maxStake: 0 });
   assert.equal(await store.setting('nada'), null);
   assert.deepEqual((await store.betsToReview()).map((b) => b.id), ['m9']);
+  // /abertas do bot: só as pendentes, numa consulta
+  assert.deepEqual((await store.openBets()).map((b) => b.id).sort(), ['ext-cloudbet-r-3', 'm9']);
+  // corrigir-mercados: só as fichas daquela casa (nome exato), numa consulta
+  assert.deepEqual((await store.betsOfHouse('Stake')).map((b) => b.id), ['m9']);
+  const daCloudbet = await store.betsOfHouse('Cloudbet');
+  assert.ok(daCloudbet.some((b) => b.id === 'm1') && daCloudbet.every((b) => b.bookie === 'Cloudbet'));
+  // cópia do bot (copia.mjs): só o que mudou desde um momento, e as exclusões de vez
+  await put(`${U}/bets/m10`, { id: 'm10', date: '2026-12-01', bookie: 'Stake', result: 'win', updatedAt: 9e12 });
+  await put(`${U}/tombstones/m11`, { deletedAt: 9e12 });
+  await put(`${U}/tombstones/m12`, { deletedAt: 1 });
+  assert.deepEqual((await store.betsUpdatedSince(9e12 - 1)).map((b) => b.id), ['m10']);
+  assert.deepEqual(await store.tombstonesSince(9e12 - 1), ['m11']);
   await assert.rejects(openRestStore({ uid: 'outro', idToken: session.idToken }).setting('limits'), (e) => e instanceof FirestoreRestError && e.status === 403);
   store.saveState('limites', { 'dia:b1': '2026-11-30' });
   await store.commit();

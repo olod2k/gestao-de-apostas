@@ -8,6 +8,7 @@ import path from 'node:path';
 import { runCollector } from '../comum.mjs';
 import {
   makeTelegram, TelegramError, describeTelegram, coletaMessage, limitAlerts, avisosDaColeta, openAvisos, makeBanks, weekStart,
+  moedaS, resumoCasa, saldoTexto,
 } from '../avisos.mjs';
 import { main as cloudbetMain, CloudbetError, isGrave } from '../cloudbet.mjs';
 import { main as resumoMain, resumoMessage, collectors, stopped } from '../resumo.mjs';
@@ -100,6 +101,34 @@ test('mensagem do coletor: valores em R$ e unidades, HTML escapado, selo conferi
   assert.ok(long.length <= 3900);
   assert.match(long, /e mais 28|continua no app/);
   assert.match(coletaMessage({ conta: 'Stake', primeira: true, n: { novas: 3, casadas: 1, conferir: 0 } }), /primeira leitura do histórico concluída\. 3 fichas novas, 1 ligada/);
+});
+
+test('resumo da casa no começo da mensagem: lidas, novas, liquidadas e saldo (lido agora, guardado antes ou não lido)', async () => {
+  assert.equal(moedaS(812.5, 'BRL'), 'R$ 812,50');
+  assert.equal(moedaS(12.3, 'USD'), 'US$ 12,30');
+  assert.equal(moedaS(77.5, 'USDT'), '77,50 USDT');
+  assert.equal(moedaS(0.0123, 'BTC'), '0,0123 BTC');
+  // liquidadas = as que a casa liquidou agora + as novas que já vieram liquidadas (ficha do Lucas só ligada não conta)
+  const n = { novas: 2, eventos: [
+    { tipo: 'nova', ficha: ficha({ result: 'win' }) }, { tipo: 'nova', ficha: ficha() },
+    { tipo: 'liquidada', ficha: ficha({ result: 'loss' }) }, { tipo: 'casada', ficha: ficha({ result: 'win' }) },
+  ] };
+  assert.equal(resumoCasa({ conta: 'Stake principal', casa: 'Stake', lidas: 20, n, saldo: 'saldo R$ 1,00' }),
+    '📥 <b>Stake principal</b>\n20 apostas lidas · 2 novas · 2 liquidadas · saldo R$ 1,00');
+  // nome da conta que não diz a casa: a casa vai junto; HTML escapado
+  assert.equal(resumoCasa({ conta: 'Conta <2>', casa: 'Duel', lidas: 1, n: {} }), '📥 <b>Duel · Conta &lt;2&gt;</b>\n1 aposta lida · 0 novas · 0 liquidadas');
+
+  const st = memStore();
+  assert.equal(await saldoTexto({ store: st, account: ACCOUNT, n: { balance: { amount: 10, currency: 'USDT' } }, rate, now: T0 }), 'saldo 10,00 USDT (≈ R$ 50,00)');
+  assert.equal(await saldoTexto({ store: st, account: ACCOUNT, n: {}, rate, now: T0 }), 'saldo não lido');
+  // a casa não mostrou o saldo agora: o último guardado, com a hora; sem cotação, só a moeda da casa
+  st.db.balances.set('acc1', { amount: 20, currency: 'USDT', at: T0 - 3600e3 });
+  assert.equal(await saldoTexto({ store: st, account: ACCOUNT, n: {}, rate: async () => { throw new Error('fora do ar'); }, now: T0 }),
+    'saldo 20,00 USDT, lido em 30/11 às 17:15');
+  assert.equal(await saldoTexto({ store: st, account: { id: 'r1', currency: 'BRL' }, n: { balance: { amount: 5, currency: 'BRL' } }, rate, now: T0 }), 'saldo R$ 5,00');
+  // leitura sem nada novo: nenhuma mensagem e nenhuma leitura a mais no app
+  const quieto = { balance() { throw new Error('não devia ler'); }, setting() { throw new Error('não devia ler'); } };
+  assert.equal(await avisosDaColeta({ store: quieto, conta: 'x', account: ACCOUNT, n: { eventos: [] }, primeira: false, now: T0 }), null);
 });
 
 test('limites do app: stake máxima, stop do dia uma vez só e aposta nova depois do stop', () => {
@@ -241,12 +270,14 @@ test('coletor da Cloudbet com Telegram: avisa o green, avisa a falha e o registr
   const go = (items, now, failWith) => cloudbetMain(env, { log: (m) => logs.push(m), store: st, client: client(items, failWith), rate, now, telegramFetch });
 
   assert.equal(await go([cbBet(1)], T0), 0);
-  assert.match(sent[0], /primeira leitura do histórico concluída\. 1 ficha nova/);
+  // Resumo da casa no começo (lidas, novas, liquidadas, saldo com o valor em reais) e depois o resultado da importação.
+  assert.equal(sent[0], '📥 <b>Cloudbet principal</b>\n1 aposta lida · 1 nova · 0 liquidadas · saldo 77,50 USDT (≈ R$ 387,50)' +
+    '\n\nPrimeira leitura do histórico concluída: 1 ficha nova, 0 ligadas às suas fichas, 0 para conferir.');
   assert.equal(await go([cbBet(1)], T0 + 15 * 60000), 0);
   assert.equal(sent.length, 1, 'nada mudou: nada no Telegram');
   assert.equal(await go([cbBet(1, 'WIN')], T0 + 30 * 60000), 0);
   assert.equal(sent.length, 2);
-  assert.match(sent[1], /^<b>Cloudbet principal<\/b>\n\n<b>✅ Green<\/b> \+R\$ 50,00 \(\+5,00u\)\nTime 1 x Rival 1/);
+  assert.match(sent[1], /^📥 <b>Cloudbet principal<\/b>\n1 aposta lida · 0 novas · 1 liquidada · saldo 77,50 USDT \(≈ R\$ 387,50\)\n\n<b>✅ Green<\/b> \+R\$ 50,00 \(\+5,00u\)\nTime 1 x Rival 1/);
 
   await assert.rejects(go([cbBet(1, 'WIN')], T0 + 45 * 60000, new CloudbetError(401)), CloudbetError);
   assert.match(sent[2], /Coletor da Cloudbet<\/b> parou: a Cloudbet recusou a chave \(HTTP 401\)/);
@@ -319,4 +350,28 @@ test('GitHub: resumo e coletor parado mandam no Telegram, não repetem o aviso e
   assert.equal(await resumoMain(['resumo'], { TELEGRAM_BOT_TOKEN: 't', TELEGRAM_CHAT_ID: '1' }, { log: (m) => out.push(m) }), 0);
   assert.match(out[1], /Segredos do Firebase ainda não configurados/);
   assert.equal(await resumoMain(['outra'], {}, { log: (m) => out.push(m) }), 1);
+});
+
+test('avisosDaColeta: lê só as fichas de que a mensagem precisa (cota de leituras)', async () => {
+  const faixas = (limits) => {
+    const st = memStore({ settings: { limits, banks: BANKS } });
+    const lidas = [];
+    st.betsBetweenDates = async (a, z) => { lidas.push([a, z]); return []; };
+    return { st, lidas };
+  };
+  const nova = { tipo: 'nova', conferir: false, ficha: ficha({ id: 'n1' }) };
+  const green = { tipo: 'liquidada', conferir: false, ficha: ficha({ id: 'g1', result: 'win', profit: 50 }) };
+  const hoje = '2026-12-02', agora = Date.parse(hoje + 'T15:00:00Z'); // quarta-feira
+  let c = faixas({ stopDay: 0, stopWeek: 0 });
+  await avisosDaColeta({ store: c.st, conta: 'x', n: { eventos: [nova] }, primeira: false, state: {}, now: agora });
+  assert.deepEqual(c.lidas, [], 'sem stop e sem green/red: nenhuma ficha');
+  c = faixas({ stopDay: 0, stopWeek: 0 });
+  await avisosDaColeta({ store: c.st, conta: 'x', n: { eventos: [green] }, primeira: false, state: {}, now: agora });
+  assert.deepEqual(c.lidas, [[hoje, hoje]], 'green sem stop: só as de hoje');
+  c = faixas({ stopDay: 5, stopWeek: 0 });
+  await avisosDaColeta({ store: c.st, conta: 'x', n: { eventos: [nova] }, primeira: false, state: {}, now: agora });
+  assert.deepEqual(c.lidas, [[hoje, '9999-12-31']], 'stop do dia: desde hoje');
+  c = faixas({ stopDay: 0, stopWeek: 20 });
+  await avisosDaColeta({ store: c.st, conta: 'x', n: { eventos: [nova] }, primeira: false, state: {}, now: agora });
+  assert.deepEqual(c.lidas, [['2026-11-30', '9999-12-31']], 'stop da semana: desde segunda');
 });

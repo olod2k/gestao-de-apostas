@@ -1,4 +1,5 @@
-﻿# Liga o bot do Telegram neste PC: o comando /historico (resumo das apostas por período, com botões).
+﻿# Liga o bot do Telegram neste PC: os comandos /historico (resumo das apostas por período, com botões) e /abertas
+# (apostas em aberto e o total em jogo).
 #  1. copia o programa para %LOCALAPPDATA%\GestaoApostas;
 #  2. usa o login do app e o Telegram já guardados pelos outros instaladores (só pergunta se faltarem);
 #  3. cria a tarefa "GestaoApostas - Bot do Telegram" no Agendador de Tarefas: escondida, ao entrar no Windows e
@@ -62,7 +63,7 @@ $aoEntrar = New-ScheduledTaskTrigger -AtLogOn -User $usuario
 $config = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
     -ExecutionTimeLimit (New-TimeSpan) -MultipleInstances IgnoreNew
 $quem = New-ScheduledTaskPrincipal -UserId $usuario -LogonType Interactive -RunLevel Limited
-$descricao = 'Gestão de Apostas: responde o /historico no Telegram (só para o seu chat; só lê o app). Registro: %LOCALAPPDATA%\GestaoApostas\bot.log'
+$descricao = 'Gestão de Apostas: responde o /historico e o /abertas no Telegram (só para o seu chat; só lê o app). Registro: %LOCALAPPDATA%\GestaoApostas\bot.log'
 try {
     Register-ScheduledTask -TaskName $tarefa -Action $acao -Trigger $aCada5, $aoEntrar -Settings $config -Principal $quem -Description $descricao -Force | Out-Null
 } catch {
@@ -86,5 +87,5 @@ if ($linhas -gt $antes) {
     Write-Host '     O bot ainda não respondeu. Confira daqui a pouco o registro:' $log
 }
 Write-Host ''
-Write-Host 'Pronto. Mande /historico para o seu bot no Telegram e toque num dos botões.'
+Write-Host 'Pronto. Mande /historico (ou /abertas) para o seu bot no Telegram e toque num dos botões.'
 Write-Host 'O bot responde enquanto o PC estiver ligado e você logado no Windows.'

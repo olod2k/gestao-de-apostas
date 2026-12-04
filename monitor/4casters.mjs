@@ -301,7 +301,8 @@ async function coletar(env, deps, { log, modo, avisos }) {
   const saldo = Number(user.displayBalance);
   const balance = Number.isFinite(saldo) ? { amount: saldo, currency: MOEDA } : null;
 
-  const n = await runCollector({ key, account, bets: leitura.bets, balance, store, state, rate: deps.rate || makeRates(deps.fetch),
+  const rate = deps.rate || makeRates(deps.fetch);
+  const n = await runCollector({ key, account, bets: leitura.bets, balance, store, state, rate,
     source: 'api', now: deps.now, extra: { desde: ate || prev.desde || null } });
 
   const partes = [`${leitura.lidas} apostas lidas na casa`, `${n.novas} novas`, `${n.casadas} casadas com fichas existentes`, `${n.atualizadas} atualizadas`,
@@ -333,7 +334,8 @@ async function coletar(env, deps, { log, modo, avisos }) {
   if (avisos) {
     let texto = null;
     try {
-      texto = await avisosDaColeta({ store, conta: account.name || account.house, n, primeira, state, now: deps.now || Date.now() });
+      texto = await avisosDaColeta({ store, conta: account.name || account.house, account, lidas: leitura.lidas, rate,
+        n, primeira, state, now: deps.now || Date.now() });
     } catch (e) {
       log('Avisos não montados: ' + describe(e) + '.');
     }

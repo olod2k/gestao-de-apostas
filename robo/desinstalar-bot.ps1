@@ -15,7 +15,7 @@ Set-Location $env:USERPROFILE
 $outros = $null
 try { $outros = Get-ScheduledTask -TaskName 'GestaoApostas - Coletor Cloudbet', 'GestaoApostas - Coletor 4casters' -ErrorAction SilentlyContinue } catch { }
 if ($outros -or (Test-Path 'HKCU:\Software\Google\Chrome\NativeMessagingHosts\br.gestaoapostas.stake')) {
-    foreach ($nome in 'bot.log', 'bot.log.antigo', 'bot.trava') {
+    foreach ($nome in 'bot.log', 'bot.log.antigo', 'bot.trava', 'fichas-bot.json', 'fichas-bot.json.novo') {
         $p = Join-Path $base $nome
         if (Test-Path $p) { Remove-Item $p -Force }
     }

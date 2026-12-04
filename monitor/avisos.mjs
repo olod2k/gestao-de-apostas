@@ -1,14 +1,15 @@
 // Avisos no Telegram (fase 3 do docs/monitor.md).
 //
 // No PC: logo depois de cada verificação, o coletor manda UMA mensagem com o que mudou (aposta nova, green ou red,
-// ficha para conferir, limite do app passado) e avisa quando para de funcionar e quando volta (openAvisos).
+// ficha para conferir, limite do app passado) e avisa quando para de funcionar e quando volta (openAvisos). A mensagem
+// começa com o resumo da casa (pedido do Lucas, 4/dez/2026): apostas lidas, novas, liquidadas e o saldo da conta.
 // No GitHub (resumo.mjs): resumo das 23h e coletor parado, com o mesmo makeTelegram() e as mesmas contas.
 //
 // Token do bot e chat vêm do ambiente (TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID): no PC, do Gerenciador de Credenciais
 // do Windows; no GitHub, de GitHub Secrets. Os valores vão só para o chat privado do Lucas no Telegram: o log continua
 // só com contagens, e nenhum erro repassa o endereço da API (que leva o token).
 import fs from 'node:fs';
-import { FINAL, localDate, shiftDate, diaDoLimite } from './comum.mjs';
+import { FINAL, localDate, shiftDate, diaDoLimite, normText } from './comum.mjs';
 
 const API = 'https://api.telegram.org/bot';
 const MAX_LEN = 3900; // o Telegram aceita até 4096 caracteres por mensagem
@@ -98,8 +99,17 @@ export const lossU = (banks, list) => Math.max(0, -list.filter((b) => b.result !
 // Segunda-feira da semana (como weekStartISO no app).
 export const weekStart = (iso) => shiftDate(iso, -((new Date(iso + 'T12:00:00Z').getUTCDay() + 6) % 7));
 
-const jogo = (f) => esc(f.teams || [f.team1, f.team2].filter(Boolean).join(' x ') || 'Jogo sem nome');
-const linhaMercado = (f) => (f.market ? esc(f.market) + ' @ ' : 'Odd ') + num(f.odd);
+export const jogo = (f) => esc(f.teams || [f.team1, f.team2].filter(Boolean).join(' x ') || 'Jogo sem nome');
+export const linhaMercado = (f) => (f.market ? esc(f.market) + ' @ ' : 'Odd ') + num(f.odd);
+
+// Valor na moeda da conta: reais como no app; dólar com "US$"; cripto com mais casas quando é menos de 1.
+export function moedaS(v, cur) {
+  const c = String(cur || '').toUpperCase(), x = Number(v) || 0;
+  if (!c || c === 'BRL') return brl(x);
+  if (c === 'USD') return (x < -0.004 ? '-' : '') + 'US$ ' + num(Math.abs(x));
+  const max = Math.abs(x) > 0 && Math.abs(x) < 1 ? 6 : 2;
+  return x.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: max }) + ' ' + esc(c);
+}
 
 function blocoEvento(ev, banks) {
   const f = ev.ficha, u = (v) => banks.uOf(f, v);
@@ -179,11 +189,49 @@ function hojeLinhas({ eventos, banks, weekBets, today }) {
   return out;
 }
 
-export function coletaMessage({ conta, eventos = [], primeira = false, n = {}, banks = makeBanks(null), limites = [], hoje = [] }) {
-  const head = `<b>${esc(conta)}</b>`;
+// Fichas que ganharam resultado nesta leitura: as que a casa liquidou agora e as novas que já vieram liquidadas.
+export const liquidadasDe = (eventos = []) => eventos.filter((e) => e.tipo !== 'casada' && FINAL.has(e.ficha && e.ficha.result)).length;
+
+// Resumo da casa, no começo da mensagem de cada leitura (pedido do Lucas, 4/dez/2026):
+//   📥 Stake principal
+//   20 apostas lidas · 3 novas · 2 liquidadas · saldo R$ 812,50
+// casa entra no título só quando o nome da conta não diz qual é a casa. saldo = texto pronto (saldoTexto).
+export function resumoCasa({ conta, casa = '', lidas = 0, n = {}, saldo = '' }) {
+  const nome = String(conta || casa || 'Casa');
+  const titulo = casa && !normText(nome).includes(normText(casa)) ? `${casa} · ${nome}` : nome;
+  const partes = [plural(Number(lidas) || 0, 'aposta lida', 'apostas lidas'), plural(n.novas || 0, 'nova', 'novas'),
+    plural(liquidadasDe(n.eventos), 'liquidada', 'liquidadas')];
+  if (saldo) partes.push(saldo);
+  return `📥 <b>${esc(titulo)}</b>\n${partes.join(' · ')}`;
+}
+
+// Saldo da conta: o lido agora (n.balance) ou, se a casa não mostrou, o último guardado (balances/{conta}, com a hora).
+// Fora de reais, também o valor em reais pela cotação de agora (rate do comum.mjs; sem cotação, só a moeda da casa).
+export async function saldoTexto({ store, account = null, n = {}, rate = null, now = Date.now() }) {
+  let s = n.balance || null, antigo = false;
+  if (!s && account && account.id && store && typeof store.balance === 'function') {
+    try { s = await store.balance(account.id); antigo = !!s; } catch (e) { s = null; }
+  }
+  if (!s || !Number.isFinite(Number(s.amount))) return 'saldo não lido';
+  const cur = String(s.currency || account && account.currency || '').toUpperCase();
+  let t = 'saldo ' + moedaS(s.amount, cur);
+  if (rate && cur && cur !== 'BRL') {
+    try {
+      const r = await rate(cur, now - 60000);
+      if (r > 0) t += ` (≈ ${brl(Number(s.amount) * r)})`;
+    } catch (e) { /* sem cotação agora: fica só a moeda da casa */ }
+  }
+  if (antigo && Number(s.at) > 0) { const d = dataHora(Number(s.at)); t += `, lido em ${d.data} às ${d.hora}`; }
+  return t;
+}
+
+// resumo = resumoCasa() pronto (vai no lugar do nome da conta, no começo da mensagem).
+export function coletaMessage({ conta, resumo = '', eventos = [], primeira = false, n = {}, banks = makeBanks(null), limites = [], hoje = [] }) {
+  const head = resumo || `<b>${esc(conta)}</b>`;
   if (primeira) {
-    return `📥 ${head}: primeira leitura do histórico concluída. ${plural(n.novas || 0, 'ficha nova', 'fichas novas')}, ` +
+    const contas = `${plural(n.novas || 0, 'ficha nova', 'fichas novas')}, ` +
       `${plural(n.casadas || 0, 'ligada às suas fichas', 'ligadas às suas fichas')}, ${n.conferir || 0} para conferir.`;
+    return resumo ? `${resumo}\n\nPrimeira leitura do histórico concluída: ${contas}` : `📥 ${head}: primeira leitura do histórico concluída. ${contas}`;
   }
   const blocos = eventos.slice(0, MAX_EVENTOS).map((e) => blocoEvento(e, banks));
   if (eventos.length > MAX_EVENTOS) blocos.push(`… e mais ${eventos.length - MAX_EVENTOS}. Veja no app.`);
@@ -195,22 +243,32 @@ export function coletaMessage({ conta, eventos = [], primeira = false, n = {}, b
 
 // Monta a mensagem de uma verificação (null = nada a avisar). Lê settings/limits, settings/banks e as fichas da semana
 // só quando há o que avisar; grava monitor/state.limites quando um stop é atingido.
-export async function avisosDaColeta({ store, conta, n, primeira, state, now = Date.now() }) {
-  if (primeira) return coletaMessage({ conta, primeira, n });
+// account, lidas e rate (opcionais) montam o resumo da casa no começo; sem account, a mensagem começa só com o nome da conta.
+export async function avisosDaColeta({ store, conta, account = null, lidas, rate = null, n, primeira, state, now = Date.now() }) {
   const eventos = (n && n.eventos) || [];
-  if (!eventos.length) return null;
+  if (!primeira && !eventos.length) return null;
+  const resumo = account ? resumoCasa({ conta, casa: account.house || '', lidas: lidas ?? (n && n.lidas) ?? 0, n: n || {},
+    saldo: await saldoTexto({ store, account, n: n || {}, rate, now }) }) : '';
+  if (primeira) return coletaMessage({ conta, resumo, primeira, n });
   const [limits, banksDoc] = await Promise.all([store.setting('limits'), store.setting('banks')]);
   const banks = makeBanks(banksDoc);
   const today = localDate(now);
-  // Até o fim: ficha com o jogo daqui a dias (data do jogo) feita nesta semana conta nos limites.
-  const weekBets = await store.betsBetweenDates(weekStart(today), '9999-12-31');
+  // Fichas só do que a mensagem usa (cota de leituras do Firestore, 4/dez/2026): stop da semana ligado → desde segunda;
+  // só o do dia → desde hoje; até o fim (ficha com o jogo daqui a dias, feita agora, conta nos limites). Sem stop, só as
+  // de hoje e só se houve green/red (lucro do dia); senão, nenhuma.
+  const L = limits || {};
+  const mexeu = (Number(L.stopDay) > 0 || Number(L.stopWeek) > 0) && eventos.some((e) => e.tipo !== 'casada');
+  const liquidou = eventos.some((e) => e.tipo !== 'casada' && FINAL.has(e.ficha && e.ficha.result));
+  const weekBets = mexeu || liquidou
+    ? await store.betsBetweenDates(mexeu && Number(L.stopWeek) > 0 ? weekStart(today) : today, mexeu ? '9999-12-31' : today)
+    : [];
   const sent = ((state || await store.state()) || {}).limites || {};
   const { linhas, marks } = limitAlerts({ eventos, limits, banks, weekBets, today, sent });
   if (Object.keys(marks).length) {
     store.saveState('limites', Object.assign({}, sent, marks));
     await store.commit();
   }
-  return coletaMessage({ conta, eventos, banks, limites: linhas, hoje: hojeLinhas({ eventos, banks, weekBets, today }) });
+  return coletaMessage({ conta, resumo, eventos, banks, limites: linhas, hoje: hojeLinhas({ eventos, banks, weekBets, today }) });
 }
 
 /* ------------------------------------------------------------------

@@ -134,6 +134,44 @@ export function marketLabel(url, ev = {}) {
   return [label, text.trim()].filter(Boolean).join(': ') + (extra.length ? ` (${extra.join(', ')})` : '');
 }
 
+// Às vezes a Cloudbet manda o nome da seleção como um "molde" em código de endereço, em vez do texto pronto
+// (visto em 4/dez/2026, MMA: outcomeName = "outcome=%7B%7Bhome%7D%7D%20by%20ko", ou seja "{{home}} by ko").
+// nomeDaSelecao() troca {{home}}/{{away}} pelos times (mandante/visitante, como no feed) e outros {{x}} pelos
+// parâmetros do marketUrl ou do próprio molde. Sem como completar (jogo desconhecido), devolve '' e o mercado sai do
+// marketLabel(). Texto normal volta como veio.
+const MOLDE = /%7B%7B|\{\{|(^|:\s*)outcome=/i;
+export const temMolde = (s) => MOLDE.test(String(s || ''));
+export function nomeDaSelecao(texto, ev = {}, marketUrl = '') {
+  let s = String(texto || '').trim();
+  if (!temMolde(s)) return s;
+  const params = new URLSearchParams(String(marketUrl || '').split('?')[1] || '');
+  if (/^[a-z_]+=/i.test(s)) {
+    const q = new URLSearchParams(s); // "outcome=...&total=2.5": já tira o código de endereço (%20 etc.)
+    for (const [k, v] of q) if (k !== 'outcome' && !params.has(k)) params.set(k, v);
+    if (q.has('outcome')) s = q.get('outcome');
+  } else {
+    try { s = decodeURIComponent(s); } catch (e) { /* fica como veio */ }
+  }
+  // Só com os dois times: com um só, o "time" pode ser o nome inteiro do jogo (evento que não se separou em A x B).
+  const lado = ev.team1 && ev.team2 ? { home: ev.team1, away: ev.team2 } : {};
+  s = s.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (m, k) => {
+    const v = lado[k.toLowerCase()] || params.get(k);
+    return v ? String(v) : m;
+  }).replace(/\s+/g, ' ').trim();
+  return !s || /\{\{|%7B/i.test(s) ? '' : s;
+}
+// Mercado já gravado com o molde ("Winning method: outcome=%7B%7Bhome%7D%7D%20by%20ko") → texto certo pelos times da
+// ficha ("Winning method: Magomed Tuchalov by ko"). null = não tem molde ou não dá para completar.
+export function consertarMercado(market, ficha = {}) {
+  const s = String(market || '');
+  if (!temMolde(s)) return null;
+  const i = s.indexOf(': ');
+  const [nome, resto] = i > 0 && !temMolde(s.slice(0, i)) ? [s.slice(0, i), s.slice(i + 2)] : ['', s];
+  const sel = nomeDaSelecao(resto, { team1: ficha.team1, team2: ficha.team2 });
+  if (!sel) return null;
+  return nome ? `${nome}: ${sel}` : sel;
+}
+
 // Jogo lido no feed (/v2/odds/events/{id}) → { event, team1, team2, sport, competition }, ou null.
 export function eventInfo(j) {
   if (!j) return null;
@@ -163,7 +201,9 @@ export function mapBet(b, info = null) {
   // winLoss é o lucro líquido (green: stake×(odd−1); red: −stake; devolvida: 0). O contrato quer o retorno bruto.
   const payout = cashoutType ? Number(b.cashoutAmount) || 0 : 'winLoss' in b ? Number((stake + Number(b.winLoss)).toFixed(8)) : 0;
   const ev = info ? { team1: info.team1, team2: info.team2 } : {};
-  const market = sel.marketName && sel.outcomeName ? `${sel.marketName}: ${sel.outcomeName}` : marketLabel(sel.marketUrl, ev);
+  // Nome da casa (em inglês) quando vier pronto ou com o molde completado; senão, o rótulo montado pelo marketUrl.
+  const nomeMercado = nomeDaSelecao(sel.marketName, ev, sel.marketUrl), selecao = nomeDaSelecao(sel.outcomeName, ev, sel.marketUrl);
+  const market = nomeMercado && selecao ? `${nomeMercado}: ${selecao}` : marketLabel(sel.marketUrl, ev);
   return {
     extId: String(b.betId), placedAt, event: info ? info.event : '', competition: info ? info.competition : '',
     market, sport: sportLabel((info && info.sport) || String(sel.marketUrl || '').split('.')[0]),
@@ -205,6 +245,10 @@ async function readBalance(client, wanted) {
 }
 
 // Mensagem de erro sem nenhum valor, ID ou caminho (o log é público).
+// HTTP 429 / RESOURCE_EXHAUSTED do Firestore: no plano grátis quase sempre é a cota diária de leituras (50 mil), que
+// volta à meia-noite do Pacífico (5h de Brasília). Continua "não grave": passa sozinho.
+const COTA = 'o Firestore recusou por limite de uso (HTTP 429): se continuar, a cota grátis do dia acabou e volta às 5h de Brasília';
+
 export function describe(e) {
   if (e instanceof CloudbetError) {
     if (e.status === 0) return 'a Cloudbet não respondeu';
@@ -222,8 +266,10 @@ export function describe(e) {
   if (e instanceof FirestoreRestError) {
     if (e.status === 0) return 'o Firestore não respondeu (sem internet?)';
     if (e.status === 403) return 'o Firestore negou acesso (HTTP 403): confira as regras do Firestore';
+    if (e.status === 429) return COTA;
     return `o Firestore respondeu HTTP ${e.status}`;
   }
+  if (e && e.code === 8) return COTA;
   if (e && e.code === 7) return 'o Firestore negou acesso (código 7): confira os papéis da conta de serviço';
   if (e && e.code === 16) return 'o Firestore não aceitou a conta de serviço (código 16): confira o segredo FIREBASE_SERVICE_ACCOUNT';
   if (e && typeof e.code === 'number') return `erro do Firestore (código ${e.code})`;
@@ -318,7 +364,8 @@ async function collect(env, deps, { log, key, sa, uid, login, avisos }) {
   let balance = null;
   try { balance = await readBalance(client, account.currency); } catch (e) { log('Saldo não lido: ' + describe(e) + '.'); }
 
-  const n = await runCollector({ key: stateKey, account, bets, balance, store, state, rate: deps.rate || makeRates(deps.fetch), source: 'api', now: deps.now });
+  const rate = deps.rate || makeRates(deps.fetch);
+  const n = await runCollector({ key: stateKey, account, bets, balance, store, state, rate, source: 'api', now: deps.now });
   // No PC: datas dos jogos das fichas da Cloudbet, para a correção das fichas antigas (corrigir-datas.mjs).
   if (env.MONITOR_PASTA || env.LOCALAPPDATA) {
     const { arquivoDatas, guardarDatasJogos } = await import('./datas.mjs');
@@ -333,7 +380,8 @@ async function collect(env, deps, { log, key, sa, uid, login, avisos }) {
   if (avisos) {
     let texto = null;
     try {
-      texto = await avisosDaColeta({ store, conta: account.name || account.house, n, primeira: !prev.full, state, now: deps.now || Date.now() });
+      texto = await avisosDaColeta({ store, conta: account.name || account.house, account, lidas: raw.length, rate,
+        n, primeira: !prev.full, state, now: deps.now || Date.now() });
     } catch (e) {
       log('Avisos não montados: ' + describe(e) + '.');
     }

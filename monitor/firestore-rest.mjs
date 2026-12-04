@@ -105,8 +105,8 @@ export function openRestStore({ uid, idToken, fetchFn = globalThis.fetch, projec
     }
     return out;
   }
-  async function query(where) {
-    const r = await call('POST', `${userPath}:runQuery`, { structuredQuery: { from: [{ collectionId: 'bets' }], where } });
+  async function query(where, collectionId = 'bets') {
+    const r = await call('POST', `${userPath}:runQuery`, { structuredQuery: { from: [{ collectionId }], where } });
     return (r || []).filter((x) => x.document).map((x) => withId(x.document));
   }
   const fieldFilter = (field, op, value) => ({ fieldFilter: { field: { fieldPath: field }, op, value } });
@@ -119,6 +119,13 @@ export function openRestStore({ uid, idToken, fetchFn = globalThis.fetch, projec
     async betsToReview() { return query(fieldFilter('review', 'EQUAL', toValue('conferir'))); },
     // Todas as fichas (botão "Tudo" do /historico, bot.mjs). Uma consulta só; a lixeira vem junto (deletedAt).
     async allBets() { return query(); },
+    // Fichas em aberto (/abertas do bot.mjs): só as pendentes, uma consulta; a lixeira vem junto (deletedAt).
+    async openBets() { return query(fieldFilter('result', 'EQUAL', toValue('pendente'))); },
+    // Fichas de uma casa, pelo nome exato (correções únicas, ex.: corrigir-mercados.mjs), sem ler o histórico inteiro.
+    async betsOfHouse(house) { return query(fieldFilter('bookie', 'EQUAL', toValue(String(house)))); },
+    // Só o que mudou desde ms (cópia local do bot, copia.mjs): fichas com updatedAt maior e exclusões de vez (tombstones).
+    async betsUpdatedSince(ms) { return query(fieldFilter('updatedAt', 'GREATER_THAN', toValue(Math.floor(ms)))); },
+    async tombstonesSince(ms) { return (await query(fieldFilter('deletedAt', 'GREATER_THAN', toValue(Math.floor(ms))), 'tombstones')).map((d) => d.id); },
     async getBets(ids) {
       const out = new Map();
       (await batchGet(ids.map((id) => 'bets/' + id))).forEach((d) => out.set(d.id, d));

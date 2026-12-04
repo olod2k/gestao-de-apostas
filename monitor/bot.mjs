@@ -1,23 +1,28 @@
-// Bot do Telegram no PC: comando /historico (docs/monitor.md, "Histórico pelo Telegram").
+// Bot do Telegram no PC: comandos /historico e /abertas (docs/monitor.md, "Histórico pelo Telegram").
 //
 // Fica ligado enquanto o Lucas está logado no Windows (tarefa "GestaoApostas - Bot do Telegram", criada pelo
 // robo/instalar-bot.ps1) e escuta o bot por getUpdates ("long polling": a conexão fica aberta até chegar mensagem;
 // não precisa de servidor nem de porta aberta no PC). Com o PC desligado, ninguém responde.
 //
-// /historico → botões Hoje, Semana (últimos 7 dias, igual à Análise do app), 30 dias e Tudo. Cada toque manda o resumo
-// do período: apostas, lucro em R$ e u, ROI, acerto, em aberto, fichas para conferir e o detalhe por casa.
+// /historico → botões Hoje, Semana (últimos 7 dias, igual à Análise do app), 30 dias, Tudo e Em aberto. Cada toque manda
+// o resumo do período: apostas, lucro em R$ e u, ROI, acerto, em aberto, fichas para conferir e o detalhe por casa.
+// /abertas (ou o botão "Em aberto", pedido do Lucas, 4/dez/2026) → as apostas pendentes por casa (jogo, mercado, odd e
+// unidades apostadas) e o total em jogo.
 //
 // Só responde ao chat guardado no Gerenciador de Credenciais (o do Lucas); qualquer outra pessoa é ignorada em silêncio.
 // Só LÊ o Firestore (login do app). O registro bot.log só tem contagens e o período pedido, nunca valores.
+// Guarda uma cópia das fichas no PC (fichas-bot.json, copia.mjs): depois do primeiro "Tudo", cada pedido só busca o que
+// mudou desde o anterior, em vez de reler o histórico (cota grátis de leituras do Firestore, 4/dez/2026).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { localDate, shiftDate } from './comum.mjs';
 import { signIn, openRestStore } from './firestore-rest.mjs';
-import { makeTelegram, TelegramError, describeTelegram, esc, num, brl, brlS, uS, uA, plural, makeBanks, cut } from './avisos.mjs';
+import { makeTelegram, TelegramError, describeTelegram, esc, num, brl, brlS, uS, uA, plural, makeBanks, cut, jogo, linhaMercado } from './avisos.mjs';
 import { describe as descreverComum } from './cloudbet.mjs';
 import { makeLog, segredosDoCofre, pastaBase } from './stake.mjs';
+import { comCopia } from './copia.mjs';
 
 const MAX_ATRASO_S = 5 * 60; // comando mandado com o PC desligado: passou disso, não responde (chegaria fora de hora)
 const ESPERA_S = 50; // getUpdates segura a conexão até 50 s
@@ -27,9 +32,15 @@ export const TECLADO = {
   inline_keyboard: [
     [{ text: 'Hoje', callback_data: 'hist:hoje' }, { text: 'Semana', callback_data: 'hist:semana' }],
     [{ text: '30 dias', callback_data: 'hist:30d' }, { text: 'Tudo', callback_data: 'hist:tudo' }],
+    [{ text: 'Em aberto', callback_data: 'abertas' }],
   ],
 };
-export const COMANDOS = [{ command: 'historico', description: 'Resumo das apostas por período' }];
+export const COMANDOS = [
+  { command: 'historico', description: 'Resumo das apostas por período' },
+  { command: 'abertas', description: 'Apostas em aberto e o total em jogo' },
+];
+const MAX_MSG = 3900; // o Telegram aceita até 4096 caracteres por mensagem
+const MAX_PARTES = 5; // /abertas com muitas apostas vai em várias mensagens, no máximo 5
 
 const dm = (iso) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
 const dma = (iso) => `${dm(iso)}/${iso.slice(0, 4)}`;
@@ -141,12 +152,92 @@ export async function historicoTexto({ store, chave, now }) {
   };
 }
 
+/* ------------------------------------------------------------------
+   /abertas: apostas pendentes por casa e o total em jogo
+   ------------------------------------------------------------------ */
+// Retorno possível = stake × odd (o que volta se der green; na múltipla, a odd total).
+const retorno = (b) => (Number(b.stake) || 0) * (Number(b.odd) || 0);
+
+// Junta as partes em mensagens de até MAX_MSG caracteres, sem partir uma aposta ao meio (no máximo MAX_PARTES; o que
+// sobrar vira "… e mais N"). partes = [{ texto, aposta? }]; texto '' = linha em branco entre blocos.
+export function dividir(partes, max = MAX_MSG, maxPartes = MAX_PARTES) {
+  const msgs = [];
+  let atual = '';
+  for (let i = 0; i < partes.length; i++) {
+    const t = partes[i].texto;
+    // Uma parte sozinha maior que a mensagem (não acontece na prática): vai cortada, sem deixar entidade HTML pela metade.
+    if (!atual && t.length > max) { atual = t.slice(0, max - 20).replace(/&[a-z]*$/i, '') + '…'; continue; }
+    const junto = atual ? atual + '\n' + t : t;
+    // A última mensagem guarda espaço para o "e mais N".
+    if (junto.length <= (msgs.length === maxPartes - 1 ? max - 80 : max)) { atual = junto; continue; }
+    msgs.push(atual.replace(/\n+$/, ''));
+    if (msgs.length === maxPartes) {
+      const resto = partes.slice(i).filter((p) => p.aposta).length;
+      if (resto) msgs[msgs.length - 1] += `\n\n… e mais ${plural(resto, 'aposta em aberto', 'apostas em aberto')}: veja no app.`;
+      return msgs;
+    }
+    atual = t;
+  }
+  if (atual.trim()) msgs.push(atual.replace(/\n+$/, ''));
+  return msgs;
+}
+
+// bets: fichas pendentes (sem as da lixeira). Devolve as mensagens (uma ou mais) com a lista e o total em jogo.
+export function abertasMensagens({ banksDoc, bets, now = Date.now() }) {
+  const banks = makeBanks(banksDoc);
+  const hoje = localDate(now), amanha = shiftDate(hoje, 1);
+  const quando = (d) => (!d ? 'sem data' : d === hoje ? 'Hoje' : d === amanha ? 'Amanhã' : dm(d));
+  const total = bets.reduce((s, b) => s + (Number(b.stake) || 0), 0);
+  if (!bets.length) return ['🕒 <b>Em aberto</b>\nNenhuma aposta em aberto agora.'];
+
+  const partes = [{ texto: `🕒 <b>Em aberto: ${plural(bets.length, 'aposta', 'apostas')}</b>` }];
+  const multi = banks.list.length > 1;
+  const bancas = banks.list.map((b) => b.id).filter((id) => bets.some((b) => banks.bankOf(b) === id));
+  // Uma banca só: total em R$ e u. Várias: o total geral em R$ e cada banca com a sua unidade.
+  if (multi && bancas.length > 1) partes.push({ texto: `Em jogo: <b>${brl(total)}</b> · retorno possível ${brl(bets.reduce((s, b) => s + retorno(b), 0))}` });
+  for (const banca of bancas) {
+    const mine = bets.filter((b) => banks.bankOf(b) === banca);
+    const st = mine.reduce((s, b) => s + (Number(b.stake) || 0), 0), stU = mine.reduce((s, b) => s + banks.uOf(b, b.stake), 0);
+    const rt = mine.reduce((s, b) => s + retorno(b), 0), rtU = mine.reduce((s, b) => s + banks.uOf(b, retorno(b)), 0);
+    const totais = `Em jogo: <b>${brl(st)}</b> (${uA(stU)}) · retorno possível ${brl(rt)} (${uA(rtU)})`;
+    if (multi && bancas.length > 1) partes.push({ texto: '' }, { texto: `🏦 <b>${esc(banks.name(banca))}</b>: ${plural(mine.length, 'aposta', 'apostas')}\n${totais}` });
+    else partes.push({ texto: (multi ? `🏦 ${esc(banks.name(banca))}\n` : '') + totais });
+    // Por casa: a com mais apostas primeiro; dentro dela, pela data do jogo e pela hora da aposta.
+    const grupos = new Map();
+    for (const b of mine) {
+      const nome = String(b.bookie || '').trim() || 'Sem casa';
+      const k = nome.toLowerCase();
+      if (!grupos.has(k)) grupos.set(k, { nome, list: [] });
+      grupos.get(k).list.push(b);
+    }
+    const ordem = [...grupos.values()].sort((a, b) => b.list.length - a.list.length || a.nome.localeCompare(b.nome, 'pt-BR'));
+    for (const g of ordem) {
+      const emJogo = g.list.reduce((s, b) => s + (Number(b.stake) || 0), 0);
+      partes.push({ texto: '' }, { texto: `<b>${esc(g.nome)}</b> · ${plural(g.list.length, 'aposta', 'apostas')} · ${brl(emJogo)} em jogo` });
+      g.list.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) || (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0));
+      for (const b of g.list) {
+        // Em cada aposta só as unidades apostadas (pedido do Lucas, 4/dez/2026: sem stake e retorno em reais).
+        partes.push({ aposta: true, texto: `• ${quando(b.date)} · ${jogo(b)}${b.review === 'conferir' ? ' ⚠️' : ''}\n` +
+          `   ${linhaMercado(b)} · ${uA(banks.uOf(b, b.stake))}` });
+      }
+    }
+  }
+  if (bets.some((b) => b.review === 'conferir')) partes.push({ texto: '' }, { texto: '⚠️ = ficha com o selo "conferir" no app.' });
+  return dividir(partes);
+}
+
+export async function abertasTexto({ store, now }) {
+  const [banksDoc, bets] = await Promise.all([store.setting('banks'), store.openBets()]);
+  const vivas = bets.filter((b) => !b.deletedAt && b.result === 'pendente');
+  return { msgs: abertasMensagens({ banksDoc, bets: vivas, now }), n: vivas.length };
+}
+
 export const descrever = (e) => (e instanceof TelegramError ? describeTelegram(e) : descreverComum(e));
 
 /* ------------------------------------------------------------------
    Respostas
    ------------------------------------------------------------------ */
-// tratar(update, { velho }) devolve o que fez: 'menu', 'ajuda', 'hoje'|'semana'|'30d'|'tudo', 'erro', 'velha' ou 'ignorada'.
+// tratar(update, { velho }) devolve o que fez: 'menu', 'ajuda', 'hoje'|'semana'|'30d'|'tudo', 'abertas', 'erro', 'velha' ou 'ignorada'.
 // velho = primeira leitura depois de ligar (o PC estava desligado): toque em botão fica sem resposta.
 export function makeBot({ tg, chatId, abrirStore, log = () => {}, now = () => Date.now() }) {
   const meu = (id) => id != null && String(id) === String(chatId);
@@ -168,6 +259,20 @@ export function makeBot({ tg, chatId, abrirStore, log = () => {}, now = () => Da
     return falhou ? 'erro' : chave;
   }
 
+  // Apostas em aberto: uma ou mais mensagens; os botões vão na última.
+  async function abertas() {
+    let msgs, n = 0, falhou = null;
+    try {
+      ({ msgs, n } = await abertasTexto({ store: await abrirStore(), now: now() }));
+    } catch (e) {
+      falhou = descrever(e);
+      msgs = [`⚠️ Não consegui ler o app agora: ${esc(falhou)}. Tente de novo daqui a pouco.`];
+    }
+    for (let i = 0; i < msgs.length; i++) await enviar(msgs[i], i === msgs.length - 1 ? { reply_markup: TECLADO } : {});
+    log(falhou ? `Em aberto: não consegui ler o app (${falhou}).` : `Em aberto enviado (${plural(n, 'aposta', 'apostas')}).`);
+    return falhou ? 'erro' : 'abertas';
+  }
+
   async function tratar(u, { velho = false } = {}) {
     if (u.message) {
       const m = u.message;
@@ -178,8 +283,9 @@ export function makeBot({ tg, chatId, abrirStore, log = () => {}, now = () => Da
         await enviar('📊 <b>Histórico</b>\nEscolha o período:', { reply_markup: TECLADO });
         return 'menu';
       }
+      if (cmd === '/abertas') return abertas();
       if (cmd === '/start' || cmd === '/ajuda' || cmd === '/help') {
-        await enviar('Mande /historico para ver o resumo das suas apostas por período (só com o PC ligado).');
+        await enviar('Mande /historico para ver o resumo das suas apostas por período, ou /abertas para as apostas em aberto e o total em jogo (só com o PC ligado).');
         return 'ajuda';
       }
       return 'ignorada';
@@ -187,11 +293,14 @@ export function makeBot({ tg, chatId, abrirStore, log = () => {}, now = () => Da
     if (u.callback_query) {
       const q = u.callback_query;
       if (!q.from || !meu(q.from.id) || !q.message || !q.message.chat || !meu(q.message.chat.id)) return 'ignorada';
-      const chave = String(q.data || '').startsWith('hist:') ? String(q.data).slice(5) : '';
-      const vale = !velho && Object.prototype.hasOwnProperty.call(PERIODOS, chave);
+      const data = String(q.data || '');
+      const chave = data.startsWith('hist:') ? data.slice(5) : '';
+      const ehAbertas = data === 'abertas';
+      const vale = !velho && (ehAbertas || Object.prototype.hasOwnProperty.call(PERIODOS, chave));
       // Responder o toque tira o "carregando" do botão; um toque antigo pode já ter vencido no Telegram.
-      try { await tg.api('answerCallbackQuery', vale ? { callback_query_id: q.id, text: 'Calculando…' } : { callback_query_id: q.id }); } catch (e) { /* venceu */ }
-      return vale ? historico(chave) : 'velha';
+      try { await tg.api('answerCallbackQuery', vale ? { callback_query_id: q.id, text: ehAbertas ? 'Buscando…' : 'Calculando…' } : { callback_query_id: q.id }); } catch (e) { /* venceu */ }
+      if (!vale) return 'velha';
+      return ehAbertas ? abertas() : historico(chave);
     }
     return 'ignorada';
   }
@@ -265,9 +374,12 @@ export async function main(env = process.env, deps = {}) {
     const tg = deps.telegram || makeTelegram({ token: s.TELEGRAM_BOT_TOKEN, chatId: s.TELEGRAM_CHAT_ID, fetchFn: deps.fetch });
     // O comando aparece no menu "/" só na conversa do Lucas.
     try { await tg.api('setMyCommands', { commands: COMANDOS, scope: { type: 'chat', chat_id: s.TELEGRAM_CHAT_ID } }); } catch (e) { /* tenta na próxima vez */ }
-    const abrirStore = deps.abrirStore || (async () => openRestStore(await signIn({ email: s.FIREBASE_EMAIL, password: s.FIREBASE_PASSWORD, fetchFn: deps.fetch })));
+    const abrirFirestore = deps.abrirStore || (async () => openRestStore(await signIn({ email: s.FIREBASE_EMAIL, password: s.FIREBASE_PASSWORD, fetchFn: deps.fetch })));
+    // Cópia das fichas no PC (copia.mjs): depois do primeiro "Tudo", cada pedido busca só o que mudou (cota de leituras).
+    const arquivoCopia = path.join(base, 'fichas-bot.json');
+    const abrirStore = async () => comCopia(await abrirFirestore(), arquivoCopia, { now: deps.now }).store;
     const bot = makeBot({ tg, chatId: s.TELEGRAM_CHAT_ID, abrirStore, log, now: deps.now });
-    log('Bot ligado: esperando /historico.');
+    log('Bot ligado: esperando /historico e /abertas.');
     await escutar({ tg, bot, log, parar: deps.parar, wait: deps.wait });
     return 0;
   } finally {

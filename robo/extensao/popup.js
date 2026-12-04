@@ -81,7 +81,8 @@ function mostrar(casa, el, { nome, ultimo, pendentes, endereco }) {
   q('erro').textContent = r.erro || '';
   q('diag').hidden = !r.diag || !!r.semLogin;
   q('diag').textContent = diagTexto(r.diag);
-  q('resumo').textContent = r.ok ? (r.ensaio ? 'Simulação pronta (veja abaixo).' : resumo(r)) : '';
+  // Depois da primeira leitura, cada leitura já foi gravada sozinha no app.
+  q('resumo').textContent = r.ok ? (r.ensaio ? 'Simulação pronta (veja abaixo).' : 'Gravado no app: ' + resumo(r)) : '';
   const mais = casa === 'stake' && r.ok && (r.maisAntigas || (r.ensaio && pendentes));
   q('mais').hidden = !mais;
   if (casa === 'duel' && r.ok && r.maisAntigas) q('resumo').textContent += ' · Há apostas mais antigas: role a lista da Duel até o fim para lê-las.';

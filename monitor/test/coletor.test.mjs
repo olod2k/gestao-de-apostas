@@ -3,7 +3,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runCollector, makeRates, TransientError, calcProfit, localDate, sameEvent, splitEvent } from '../comum.mjs';
-import { mapBet, eventInfo, marketLabel, readHistory, main, describe, CloudbetError, makeClient } from '../cloudbet.mjs';
+import { mapBet, eventInfo, marketLabel, readHistory, main, describe, isGrave, CloudbetError, makeClient, nomeDaSelecao, consertarMercado } from '../cloudbet.mjs';
+import { main as corrigirMercados } from '../corrigir-mercados.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { LoginError, FirestoreRestError } from '../firestore-rest.mjs';
 
 // Firestore em memória com a mesma interface do firestore.mjs.
@@ -317,6 +321,59 @@ test('mapBet (API v4) e nomes de mercado', () => {
   assert.equal(marketLabel('soccer.something_new/yes'), 'Something new: Sim');
 });
 
+// Visto de verdade em 4/dez/2026 (MMA): o nome da seleção veio como molde em código de endereço.
+const MOLDE_KO = 'outcome=%7B%7Bhome%7D%7D%20by%20ko';
+test('Cloudbet: nome da seleção em molde ({{home}}/{{away}} em código) vira o nome do lutador', () => {
+  const ev = { team1: 'Magomed Tuchalov', team2: 'Ion Cutelaba' };
+  assert.equal(nomeDaSelecao(MOLDE_KO, ev), 'Magomed Tuchalov by ko');
+  assert.equal(nomeDaSelecao('outcome=%7B%7Baway%7D%7D%20by%20decision', ev), 'Ion Cutelaba by decision');
+  assert.equal(nomeDaSelecao('{{away}} by submission', ev), 'Ion Cutelaba by submission');
+  assert.equal(nomeDaSelecao('outcome=Over%20%7B%7Btotal%7D%7D', ev, 'mma.total_rounds/over?total=2.5'), 'Over 2.5');
+  assert.equal(nomeDaSelecao('Over 3.5', ev), 'Over 3.5', 'nome normal fica como veio');
+  assert.equal(nomeDaSelecao('Uran Satybaldiev by ko', ev), 'Uran Satybaldiev by ko');
+  assert.equal(nomeDaSelecao(MOLDE_KO, {}), '', 'sem o jogo não dá para completar');
+
+  const base = { betType: 'STRAIGHT', betId: 'mma-1', currency: 'USDT', createTime: '2026-12-04T15:00:00Z', state: 'ACCEPTED', result: 'PENDING', price: '4.08', stake: '5',
+    selection: { eventId: '77', marketUrl: 'mma.winning_method/home_ko', price: '4.08', marketName: 'Winning method', outcomeName: MOLDE_KO } };
+  const info = { event: 'Magomed Tuchalov x Ion Cutelaba', team1: 'Magomed Tuchalov', team2: 'Ion Cutelaba', sport: 'mma', competition: 'UFC' };
+  assert.equal(mapBet(base, info).market, 'Winning method: Magomed Tuchalov by ko');
+  // sem o jogo: não grava o molde; usa o rótulo montado pelo endereço do mercado
+  assert.doesNotMatch(mapBet(base, null).market, /%7B|\{\{|outcome=/);
+
+  // ficha já gravada com o molde: corrige pelos times da própria ficha
+  assert.equal(consertarMercado('Winning method: ' + MOLDE_KO, { team1: 'Magomed Tuchalov', team2: 'Ion Cutelaba' }), 'Winning method: Magomed Tuchalov by ko');
+  assert.equal(consertarMercado('Winning method: Magomed Tuchalov by ko', ev), null, 'já está certo');
+  assert.equal(consertarMercado('Winning method: ' + MOLDE_KO, { team1: 'Só um nome', team2: '' }), null, 'sem os dois times fica como está');
+});
+
+test('correção dos mercados da Cloudbet: prévia não grava; aplicar guarda backup e grava só market e updatedAt', async () => {
+  const errado = 'Winning method: ' + MOLDE_KO;
+  const st = memStore({ bets: [
+    { id: 'ext-cloudbet-1', bookie: 'Cloudbet', date: '2026-12-05', team1: 'Magomed Tuchalov', team2: 'Ion Cutelaba', teams: 'Magomed Tuchalov x Ion Cutelaba', market: errado, result: 'pendente', notes: '', updatedAt: 1 },
+    { id: 'ext-cloudbet-2', bookie: 'Cloudbet', date: '2026-12-04', team1: 'Uran Satybaldiev', team2: 'Ivan Gnizditskiy', market: 'Winning method: Uran Satybaldiev by ko', result: 'pendente', updatedAt: 1 },
+    { id: 'ext-cloudbet-3', bookie: 'Cloudbet', date: '2026-12-01', team1: 'Sem rival', team2: '', market: errado, result: 'loss', updatedAt: 1 },
+    { id: 'ext-cloudbet-4', bookie: 'Cloudbet', date: '2026-12-01', team1: 'A', team2: 'B', market: errado, result: 'win', deletedAt: 5, updatedAt: 1 },
+    { id: 'ext-stake-1', bookie: 'Stake', date: '2026-12-01', team1: 'A', team2: 'B', market: errado, result: 'win', updatedAt: 1 },
+  ] });
+  st.betsOfHouse = async (casa) => [...st.db.bets.values()].filter((b) => b.bookie === casa).map((b) => structuredClone(b));
+  const logs = [];
+  assert.equal(await corrigirMercados([], {}, { store: st, log: (l) => logs.push(l) }), 0);
+  assert.equal(st.writes, 0, 'prévia não grava');
+  assert.match(logs[0], /^2 fichas da Cloudbet com o mercado em código; 1 podem ser corrigidas\./);
+  assert.match(logs.join('\n'), /→ "Winning method: Magomed Tuchalov by ko"/);
+  assert.match(logs.join('\n'), /Fica como está \(sem os dois times na ficha\): 01\/12\/2026 · Sem rival/);
+
+  const backupFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mercados-')), 'backup.json');
+  assert.equal(await corrigirMercados(['--aplicar'], {}, { store: st, log: () => {}, backupFile, now: 99 }), 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(backupFile, 'utf8')), { 'ext-cloudbet-1': errado });
+  const b1 = st.db.bets.get('ext-cloudbet-1');
+  assert.deepEqual([b1.market, b1.updatedAt, b1.result, b1.notes], ['Winning method: Magomed Tuchalov by ko', 99, 'pendente', '']);
+  assert.equal(st.db.bets.get('ext-cloudbet-3').market, errado, 'sem os dois times: intocada');
+  assert.equal(st.db.bets.get('ext-cloudbet-4').market, errado, 'lixeira: intocada');
+  assert.equal(st.db.bets.get('ext-stake-1').market, errado, 'só a Cloudbet');
+  assert.equal(st.writes, 1);
+});
+
 test('evento: "Man City x Man Utd" casa com "Manchester City v Manchester United", invertido também', () => {
   const ev = splitEvent('Manchester City v Manchester United');
   assert.ok(sameEvent({ team1: 'Man City', team2: 'Man Utd' }, ev));
@@ -430,6 +487,10 @@ test('erros sem valores no log', () => {
   assert.match(describe(new CloudbetError(401)), /CLOUDBET_API_KEY/);
   assert.match(describe(new LoginError(400, "INVALID_LOGIN_CREDENTIALS")), /rode o instalador de novo/);
   assert.match(describe(new FirestoreRestError(403)), /regras do Firestore/);
+  // Cota grátis do dia (4/dez/2026): frase que diz quando volta, e continua passageira (aviso só depois de 2 h).
+  assert.match(describe(new FirestoreRestError(429)), /cota grátis do dia acabou e volta às 5h/);
+  assert.match(describe({ code: 8 }), /cota grátis do dia/);
+  assert.equal(isGrave(new FirestoreRestError(429)), false);
   for (const e of [new LoginError(400, "INVALID_LOGIN_CREDENTIALS"), new FirestoreRestError(500), new CloudbetError(0)]) assert.ok(!/@/.test(describe(e)));
   assert.match(describe({ code: 7 }), /papéis da conta de serviço/);
 });

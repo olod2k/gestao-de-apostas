@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  periodo, contas, historicoMessage, historicoTexto, makeBot, escutar, travaBot, main, TECLADO, COMANDOS,
+  periodo, contas, historicoMessage, historicoTexto, makeBot, escutar, travaBot, main, TECLADO, COMANDOS, abertasMensagens, dividir,
 } from '../bot.mjs';
 import { makeBanks } from '../avisos.mjs';
 import { FirestoreRestError } from '../firestore-rest.mjs';
@@ -37,6 +37,7 @@ function memStore(bets = BETS, settings = { banks: BANKS }) {
     async setting(name) { return settings[name] || null; },
     async betsBetweenDates(a, z) { return all().filter((b) => b.date >= a && b.date <= z); },
     async allBets() { return all(); },
+    async openBets() { return all().filter((b) => b.result === 'pendente'); },
     async betsToReview() { return all().filter((b) => b.review === 'conferir'); },
     create: proibido, update: proibido, saveState: proibido, commit: proibido,
   };
@@ -142,7 +143,7 @@ test('/historico do Lucas manda os quatro botões; de outra pessoa é ignorado',
   assert.equal(await bot.tratar(msg('/historico@BetinhoGDABot')), 'menu');
   assert.deepEqual(tg.sent()[0].reply_markup, TECLADO);
   assert.equal(String(tg.sent()[0].chat_id), CHAT);
-  assert.deepEqual(TECLADO.inline_keyboard.flat().map((b) => b.text), ['Hoje', 'Semana', '30 dias', 'Tudo']);
+  assert.deepEqual(TECLADO.inline_keyboard.flat().map((b) => b.text), ['Hoje', 'Semana', '30 dias', 'Tudo', 'Em aberto']);
   const antes = tg.calls.length;
   assert.equal(await bot.tratar(msg('/historico', { chat: { id: 999, type: 'private' }, from: { id: 999 } })), 'ignorada');
   assert.equal(await bot.tratar(msg('/historico', { chat: { id: Number(CHAT), type: 'group' } })), 'ignorada');
@@ -183,6 +184,94 @@ test('app fora do ar: avisa no Telegram sem valores e o registro diz o motivo', 
   assert.equal(await bot.tratar(toque('hist:tudo')), 'erro');
   assert.match(tg.sent()[0].text, /Não consegui ler o app agora: o Firestore não respondeu/);
   assert.match(logs[0], /^Histórico \(Tudo\): não consegui ler o app/);
+});
+
+// Apostas em aberto (/abertas): Stake hoje e amanhã (uma para conferir), 1win dia 10, uma da lixeira e uma liquidada.
+const ABERTAS = [
+  bet({ id: 'p1', teams: 'Flamengo x Palmeiras', market: 'Resultado final: Flamengo', odd: 2.1, stake: 50 }),
+  bet({ id: 'p2', teams: 'Grêmio x Inter', market: '', odd: 1.5, stake: 20, date: '2026-12-04', review: 'conferir' }),
+  bet({ id: 'p3', bookie: '1win', teams: 'Lakers <x> Celtics', market: 'Vencedor', odd: 1.8, stake: 30, date: '2026-12-10' }),
+  bet({ id: 'p4', teams: 'Apagada x Lixeira', deletedAt: NOW - 1000 }),
+  bet({ id: 'p5', teams: 'Já x Liquidada', result: 'win', profit: 50 }),
+];
+
+test('/abertas: pendentes fora da lixeira, por casa, com jogo, mercado, odd, unidades apostadas e o total em jogo', async () => {
+  const tg = fakeTg();
+  const logs = [];
+  const bot = makeBot({ tg, chatId: CHAT, abrirStore: async () => memStore(ABERTAS), now: () => NOW, log: (l) => logs.push(l) });
+  assert.equal(await bot.tratar(msg('/abertas')), 'abertas');
+  const [m] = tg.sent();
+  assert.equal(m.text, [
+    '🕒 <b>Em aberto: 3 apostas</b>',
+    'Em jogo: <b>R$ 100,00</b> (10,00u) · retorno possível R$ 189,00 (18,90u)',
+    '',
+    '<b>Stake</b> · 2 apostas · R$ 70,00 em jogo',
+    '• Hoje · Flamengo x Palmeiras',
+    '   Resultado final: Flamengo @ 2,10 · 5,00u',
+    '• Amanhã · Grêmio x Inter ⚠️',
+    '   Odd 1,50 · 2,00u',
+    '',
+    '<b>1win</b> · 1 aposta · R$ 30,00 em jogo',
+    '• 10/12 · Lakers &lt;x&gt; Celtics',
+    '   Vencedor @ 1,80 · 3,00u',
+    '',
+    '⚠️ = ficha com o selo "conferir" no app.',
+  ].join('\n'));
+  assert.equal(m.parse_mode, 'HTML');
+  assert.deepEqual(m.reply_markup, TECLADO);
+  assert.deepEqual(logs, ['Em aberto enviado (3 apostas).'], 'o registro não leva valores');
+
+  // O botão "Em aberto" (embaixo do /historico) faz o mesmo; de outra pessoa é ignorado.
+  assert.equal(await bot.tratar(toque('abertas')), 'abertas');
+  assert.deepEqual(tg.calls.find((c) => c.method === 'answerCallbackQuery').body, { callback_query_id: 'q1', text: 'Buscando…' });
+  assert.equal(tg.sent().length, 2);
+  assert.equal(await bot.tratar(msg('/abertas', { from: { id: 999 } })), 'ignorada');
+  assert.equal(await bot.tratar(toque('abertas', { from: { id: 999 } })), 'ignorada');
+  assert.equal(await bot.tratar(toque('abertas'), { velho: true }), 'velha');
+  assert.equal(tg.sent().length, 2);
+  assert.ok(COMANDOS.some((c) => c.command === 'abertas'), 'aparece no menu "/" da conversa');
+});
+
+test('/abertas: nenhuma em aberto, várias bancas e lista grande em várias mensagens (botões só na última)', async () => {
+  assert.deepEqual(abertasMensagens({ banksDoc: BANKS, bets: [], now: NOW }), ['🕒 <b>Em aberto</b>\nNenhuma aposta em aberto agora.']);
+
+  const banksDoc = { list: [BANKS.list[0], { id: 'b2', name: 'Teste', amount: 100, units: 100 }] }; // unidade R$ 1 na Teste
+  const [t] = abertasMensagens({ banksDoc, now: NOW, bets: [bet({ id: '1', teams: 'A x B' }), bet({ id: '2', bankId: 'b2', teams: 'C x D' })] });
+  assert.match(t, /^🕒 <b>Em aberto: 2 apostas<\/b>\nEm jogo: <b>R\$ 100,00<\/b> · retorno possível R\$ 200,00\n\n🏦 <b>Principal<\/b>: 1 aposta\nEm jogo: <b>R\$ 50,00<\/b> \(5,00u\)/);
+  assert.match(t, /🏦 <b>Teste<\/b>: 1 aposta\nEm jogo: <b>R\$ 50,00<\/b> \(50,00u\)/);
+
+  const muitas = Array.from({ length: 60 }, (_, i) => bet({ id: 'm' + i, teams: `Time ${i} x Rival ${i}`, market: 'Mercado bem comprido '.repeat(4) + i }));
+  const msgs = abertasMensagens({ banksDoc: BANKS, bets: muitas, now: NOW });
+  assert.ok(msgs.length > 1 && msgs.length <= 5);
+  assert.ok(msgs.every((x) => x.length <= 4096));
+  assert.equal(msgs.join('\n').match(/^• /gm).length, 60, 'nenhuma aposta perdida nem cortada ao meio');
+  assert.ok(msgs.every((x) => !/• [^\n]*$/.test(x)), 'cada aposta sai com as duas linhas juntas');
+
+  // Mais do que cabe em 5 mensagens: "e mais N" no fim.
+  const partes = Array.from({ length: 200 }, (_, i) => ({ aposta: true, texto: `• aposta ${i} ` + 'x'.repeat(100) }));
+  const cortadas = dividir(partes);
+  assert.equal(cortadas.length, 5);
+  assert.ok(cortadas.every((x) => x.length <= 4096));
+  const mostradas = cortadas.join('\n').match(/^• /gm).length;
+  assert.match(cortadas[4], new RegExp(`e mais ${200 - mostradas} apostas em aberto: veja no app\\.$`));
+
+  // Pelo bot: várias mensagens, os botões só na última.
+  const tg = fakeTg();
+  const bot = makeBot({ tg, chatId: CHAT, abrirStore: async () => memStore(muitas), now: () => NOW });
+  assert.equal(await bot.tratar(msg('/abertas')), 'abertas');
+  const enviadas = tg.sent();
+  assert.equal(enviadas.length, msgs.length);
+  assert.ok(enviadas.slice(0, -1).every((x) => !x.reply_markup));
+  assert.deepEqual(enviadas.at(-1).reply_markup, TECLADO);
+});
+
+test('/abertas com o app fora do ar: avisa sem valores', async () => {
+  const tg = fakeTg();
+  const logs = [];
+  const bot = makeBot({ tg, chatId: CHAT, abrirStore: async () => { throw new FirestoreRestError(0); }, now: () => NOW, log: (l) => logs.push(l) });
+  assert.equal(await bot.tratar(msg('/abertas')), 'erro');
+  assert.match(tg.sent()[0].text, /Não consegui ler o app agora/);
+  assert.match(logs[0], /^Em aberto: não consegui ler o app/);
 });
 
 test('escuta: segue o offset, trata a primeira leitura como antiga e espera quando o Telegram falha', async () => {
@@ -239,6 +328,6 @@ test('programa: sem Telegram ou login não liga; ligado, cadastra o comando só 
   assert.equal(code, 0);
   assert.deepEqual(tg.calls[0], { method: 'setMyCommands', body: { commands: COMANDOS, scope: { type: 'chat', chat_id: CHAT } } });
   assert.equal(tg.sent().length, 1);
-  assert.deepEqual(logs, ['Bot ligado: esperando /historico.']);
+  assert.deepEqual(logs, ['Bot ligado: esperando /historico e /abertas.']);
   assert.equal(fs.existsSync(path.join(dir, 'bot.trava')), false, 'soltou a trava');
 });

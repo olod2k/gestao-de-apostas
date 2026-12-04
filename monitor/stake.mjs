@@ -14,10 +14,12 @@
 //   { tipo: 'semLogin', casa }                                             → { ok, enviado } (aviso no Telegram, no máximo 1 por dia e casa)
 //   { tipo: 'aprender', casa, pagina, respostas, html }                     → { ok, guardadas } (Marathonbet: só arquivo local)
 // casa = 'stake' (padrão), 'duel', 'weiss', 'betrebels', 'melbet', 'mystake' ou 'onewin' (1win). saldo = { valor, moeda } lido no topo da página
-// (Duel, Weiss, Betrebels, MyStake; moeda vazia = a da conta). Na primeira vez (a conta ainda não tem estado no monitor) nada é gravado: a resposta
-// traz a simulação ("plano") e o Lucas confirma no botão da extensão, que manda as mesmas páginas de novo com
-// confirmar: true. Casa sem conta em Contas monitoradas: a simulação mostra a conta que vai ser criada (banca das outras
-// contas monitoradas, moeda da casa), e ela é criada ao confirmar.
+// (Duel, Weiss, Betrebels, MyStake; moeda vazia = a da conta). Só a PRIMEIRA leitura de cada casa é simulação (a conta ainda
+// não tem estado no monitor): nada é gravado, a resposta traz o "plano" e o Lucas confirma no botão da extensão, que manda
+// as mesmas páginas de novo com confirmar: true. Depois disso toda leitura grava sozinha, sem perguntar (pedido do Lucas,
+// 4/dez/2026): o que fica em dúvida entra com o selo "conferir", e nenhuma leitura apaga ficha nem junta duas fichas numa
+// (isso continua sendo só com o OK dele, por fora). Casa sem conta em Contas monitoradas: a simulação mostra a conta que
+// vai ser criada (banca das outras contas monitoradas, moeda da casa), e ela é criada ao confirmar.
 //
 // O login do app e o Telegram vêm do Gerenciador de Credenciais (robo/segredos.ps1, só para este processo).
 // O registro (%LOCALAPPDATA%\GestaoApostas\stake.log, de todas as casas) só tem contagens.
@@ -29,6 +31,7 @@ import { runCollector, makeRates, localDate } from './comum.mjs';
 import { signIn, openRestStore } from './firestore-rest.mjs';
 import { openAvisos, avisosDaColeta } from './avisos.mjs';
 import { describe as descreverComum } from './cloudbet.mjs';
+import { comCache, apagarCache } from './cache.mjs';
 import { lerApostasStake } from './stake-leitor.mjs';
 import { lerApostasDuel } from './duel-leitor.mjs';
 import { lerApostasWeiss } from './weiss-leitor.mjs';
@@ -199,10 +202,15 @@ export async function receberApostas(msg, env = process.env, deps = {}) {
       // Weiss e Betrebels: a Altenar diz se a página da lista é a última. MyStake: o Count da lista é maior que o que veio. 1win: o total da lista é maior.
       maisAntigas = !!leitura.maisPaginas;
     }
+    // Simulação só na primeira leitura da casa; com estado da conta no monitor, grava direto (confirmar não importa).
     const ensaio = !state[key] && !msg.confirmar;
     const plano = [];
-    if (ensaio) store = soLeitura(store, plano);
-    else if (criar) await store.addMonitorAccount(account);
+    // Simulação: cada página nova roda tudo de novo; o cache do PC evita reler as mesmas fichas (cota de leituras).
+    // A leitura que grava lê tudo fresco e apaga o cache.
+    const arquivoCache = path.join(base, `cache-${casa}.json`);
+    let cache = null;
+    if (ensaio) { cache = comCache(store, arquivoCache, deps.now || Date.now()); store = soLeitura(cache.store, plano); }
+    else { apagarCache(arquivoCache); if (criar) await store.addMonitorAccount(account); }
 
     const moeda = String(account.currency || c.moeda).toUpperCase();
     let balance = leitura.saldos.find((s) => s.currency === moeda) || null;
@@ -213,7 +221,8 @@ export async function receberApostas(msg, env = process.env, deps = {}) {
       const dolar = (x) => x === 'USD' || x === 'USDT';
       if (cur === moeda || (dolar(cur) && dolar(moeda))) balance = { amount: Number(doTopo.valor), currency: cur };
     }
-    const n = await runCollector({ key, account, bets: leitura.bets, balance, store, state, rate: deps.rate || makeRates(deps.fetch),
+    const rate = deps.rate || makeRates(deps.fetch);
+    const n = await runCollector({ key, account, bets: leitura.bets, balance, store, state, rate,
       source: 'extensao', duvida: 'mais-parecida', now: deps.now });
 
     const resp = { ok: true, ensaio, primeira: !state[key], lidas: leitura.lidas, novas: n.novas, casadas: n.casadas, atualizadas: n.atualizadas,
@@ -227,7 +236,7 @@ export async function receberApostas(msg, env = process.env, deps = {}) {
     if (criar) partes.push(ensaio ? 'conta nova (criada ao confirmar)' : 'conta criada em Contas monitoradas');
     if (n.mercados) partes.push(`${n.mercados} com o mercado completado`);
     log(`${ensaio ? 'SIMULAÇÃO (nada gravado). ' : ''}${c.nome}, ${paginas.length} ${paginas.length === 1 ? 'página' : 'páginas'}: ${partes.join(' · ')}.`);
-    if (ensaio) { resp.plano = linhasDoPlano(plano, leitura.bets); return resp; }
+    if (ensaio) { cache.salvar(); resp.plano = linhasDoPlano(plano, leitura.bets); return resp; }
     if (n.datas) resp.datas = n.datas;
     guardarDatasJogos(arquivoDatas(base), n.datasJogo); // para a correção das fichas antigas (corrigir-datas.mjs)
 
@@ -236,7 +245,8 @@ export async function receberApostas(msg, env = process.env, deps = {}) {
       : openAvisos({ env: Object.assign({}, segredos, { MONITOR_AVISOS_ARQUIVO: path.join(base, c.avisos) }), conta: `Leitor da ${c.nome}`, fetchFn: deps.telegramFetch, log });
     if (avisos) {
       try {
-        const texto = await avisosDaColeta({ store, conta: account.name || account.house, n, primeira: !prev.full, state, now: deps.now || Date.now() });
+        const texto = await avisosDaColeta({ store, conta: account.name || account.house, account, lidas: leitura.lidas, rate,
+          n, primeira: !prev.full, state, now: deps.now || Date.now() });
         await avisos.sucesso(texto);
       } catch (e) {
         log('Avisos não enviados: ' + describe(e) + '.');

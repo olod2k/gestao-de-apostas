@@ -10,7 +10,7 @@ import vm from 'node:vm';
 import crypto from 'node:crypto';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { runCollector } from '../comum.mjs';
+import { runCollector, faixasDeDias } from '../comum.mjs';
 import { lerApostasStake, resultado, evento } from '../stake-leitor.mjs';
 import { atender, receberApostas, lerMensagem, empacotar, main, testar, travar, OcupadoError, VERSAO } from '../stake.mjs';
 
@@ -527,6 +527,34 @@ test('programa: saldo da página entra na conta (moeda da conta)', async () => {
   assert.deepEqual(st.db.balances.get('st1'), { amount: 812.5, currency: 'BRL', at: T0, source: 'extensao' });
 });
 
+test('programa: depois da primeira leitura grava sozinho; dúvida vira "conferir", nada é apagado nem juntado; Telegram começa pelo resumo da casa', async () => {
+  // A Stake já foi lida e gravada antes (há estado da conta): esta leitura grava direto, sem confirmar.
+  const st = memStore({
+    bets: [imp('f_a', { result: 'pendente', profit: 0, createdAt: 10 }), imp('f_b', { result: 'pendente', profit: 0, createdAt: 20 })],
+    settings: { accounts: [ACC] }, state: { 'stake:st1': { at: T0 - 86400e3, full: true, seen: {} } },
+  });
+  const avisos = [];
+  const deps = { store: st, rate: real, now: T0 + 5000, avisos: { async sucesso(t) { avisos.push(t); }, async falha() {} } };
+  const r = await atender({ tipo: 'apostas', paginas: [{ pagina: '/pt/my-bets/sports/settled',
+    respostas: [{ sportBetList: [encerrada(sportBet())], balances: [{ available: { amount: 812.5, currency: 'brl' } }] }] }] }, { MONITOR_PASTA: pasta() }, deps);
+  assert.equal(r.ok, true);
+  assert.equal(r.ensaio, false, 'não é simulação');
+  assert.equal(r.casadas, 1);
+  assert.equal(r.conferir, 1);
+  // Duas fichas iguais do Lucas: a aposta liga à mais parecida, com o selo; a outra fica como estava.
+  assert.equal(st.db.bets.size, 2, 'nenhuma ficha nova e nenhuma apagada');
+  const a = st.db.bets.get('f_a'), b = st.db.bets.get('f_b');
+  assert.equal(a.extId, 'sport-704461990');
+  assert.equal(a.review, 'conferir');
+  assert.equal(a.result, 'win');
+  assert.equal(b.extId, undefined);
+  assert.equal(b.result, 'pendente');
+  assert.ok([...st.db.bets.values()].every((x) => !x.deletedAt), 'nada vai para a lixeira');
+  assert.equal(avisos.length, 1);
+  assert.match(avisos[0], /^📥 <b>Stake principal<\/b>\n1 aposta lida · 0 novas · 1 liquidada · saldo R\$ 812,50\n\n<b>✅ Green<\/b>/);
+  assert.match(avisos[0], /selo "conferir"/);
+});
+
 test('programa: erros viram frases para a janela da extensão', async () => {
   const env = { MONITOR_PASTA: pasta() };
   const msg = { tipo: 'apostas', paginas: [paginaEncerradas([sportBet()])] };
@@ -573,4 +601,46 @@ test('conferência do instalador: login e contas da Stake e da Duel', async () =
   const logs3 = [];
   assert.equal(await testar({}, { segredos: () => ({}), log: (m) => logs3.push(m) }), 1);
   assert.match(logs3.join('\n'), /login do app/);
+});
+
+// Cota de leituras do Firestore (4/dez/2026): a simulação guarda no PC o que leu (cada página nova não relê as mesmas
+// fichas) e a leitura que grava lê tudo fresco e apaga o cache; o coletor só lê os dias das apostas, não o período inteiro.
+test('simulação: segunda página usa o cache do PC; ao confirmar lê fresco e apaga o cache', async () => {
+  const st = memStore({ bets: [imp('imp_abc')], settings: { accounts: [ACC] } });
+  const leituras = [];
+  for (const k of ['getBets', 'findByExtIds', 'betsBetweenDates', 'tombstoned']) {
+    const orig = st[k];
+    st[k] = async (...a) => { leituras.push(k); return orig.apply(st, a); };
+  }
+  const deps = { store: st, rate: real, now: T0 + 5000, avisos: null };
+  const msg = { tipo: 'apostas', paginas: [paginaEncerradas([sportBet()])] };
+  const env = { MONITOR_PASTA: pasta() };
+  const arquivo = path.join(env.MONITOR_PASTA, 'cache-stake.json');
+
+  const sim1 = await atender(msg, env, deps);
+  assert.equal(sim1.ensaio, true);
+  assert.ok(leituras.length > 0);
+  assert.ok(fs.existsSync(arquivo), 'cache guardado no PC');
+  const n1 = leituras.length;
+  const sim2 = await atender(msg, env, deps);
+  assert.deepEqual(sim2.plano, sim1.plano, 'mesmo plano');
+  assert.equal(leituras.length, n1, 'segunda página não lê de novo as mesmas fichas');
+
+  const ok = await atender(Object.assign({ confirmar: true }, msg), env, deps);
+  assert.equal(ok.casadas, 1);
+  assert.ok(leituras.length > n1, 'a leitura que grava lê fresco');
+  assert.ok(!fs.existsSync(arquivo), 'cache apagado');
+});
+
+test('coletor: lê só as faixas de dias das apostas (±1), não o período inteiro', async () => {
+  assert.deepEqual(faixasDeDias(['2026-11-21', '2026-11-22', '2026-11-24', '2026-12-02']),
+    [['2026-11-20', '2026-11-25'], ['2026-12-01', '2026-12-03']]);
+  const st = memStore({ bets: [imp('imp_abc', { date: '2026-11-20' })] });
+  const faixas = [];
+  const orig = st.betsBetweenDates;
+  st.betsBetweenDates = async (a, z) => { faixas.push([a, z]); return orig.call(st, a, z); };
+  const n = await rodar(st, [aposta(), aposta({ extId: 's-2', placedAt: Date.parse('2026-12-10T15:00:00Z'), event: 'Grêmio x Inter' })]);
+  assert.equal(n.casadas, 1);
+  assert.equal(n.novas, 1);
+  assert.deepEqual(faixas, [['2026-11-19', '2026-11-21'], ['2026-12-09', '2026-12-11']]);
 });

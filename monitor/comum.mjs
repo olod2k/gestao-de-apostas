@@ -44,6 +44,23 @@ export function shiftDate(iso, days) {
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
+// Dias pedidos ±folga, juntos em faixas contínuas ([[de, até], ...]).
+export function faixasDeDias(datas, folga = 1) {
+  const dias = new Set();
+  for (const d of datas) if (d) for (let k = -folga; k <= folga; k++) dias.add(shiftDate(d, k));
+  const out = [];
+  for (const d of [...dias].sort()) {
+    const u = out[out.length - 1];
+    if (u && shiftDate(u[1], 1) === d) u[1] = d; else out.push([d, d]);
+  }
+  return out;
+}
+// Fichas desses dias (±folga), uma consulta por faixa, sem repetir ficha.
+export async function fichasDosDias(store, datas, folga = 1) {
+  const porId = new Map();
+  for (const [de, ate] of faixasDeDias(datas, folga)) (await store.betsBetweenDates(de, ate)).forEach((d) => porId.set(d.id, d));
+  return [...porId.values()];
+}
 // Hora de um campo das casas: segundos ou milissegundos (número ou texto) ou data em texto. 0 quando não dá.
 export function msDe(v) {
   if (v === null || v === undefined || v === '') return 0;
@@ -212,6 +229,7 @@ const dec = (v) => { const [s, id] = String(v || '').split('|'); return { s, id:
 //   - oddExata: a odd da casa é a que dá o lucro exato (já desconta a comissão da exchange; Stake: odd com boost); vale
 //     também na ficha casada.
 //   - oddOriginal (Stake): odd antes do boost, só para achar a ficha do Lucas feita com ela.
+
 // Cashout que devolveu exatamente a stake (na moeda da casa) = aposta cancelada pela casa: entra como devolvida
 // (pedido do Lucas, 4/dez/2026). Vale para todas as casas; ficha já gravada como cashout passa a devolvida na próxima leitura.
 export function cashoutCancelado(b) {
@@ -222,7 +240,9 @@ export function cashoutCancelado(b) {
 }
 const statusVisto = (b) => (b.marca != null && b.marca !== '' ? `${b.status}~${b.marca}` : b.status);
 export async function runCollector({ key, account, bets, balance, store, rate, state, source = 'api', duvida = 'nova', now = Date.now(), extra = null }) {
-  const n = { novas: 0, casadas: 0, conferir: 0, atualizadas: 0, adiadas: 0, ignoradas: 0, mercados: 0, semMercado: 0, datas: 0, saldo: false, eventos: [], datasJogo: {} };
+  // lidas e balance: para o resumo da casa no começo da mensagem do Telegram (avisos.mjs).
+  const n = { lidas: (bets || []).length, novas: 0, casadas: 0, conferir: 0, atualizadas: 0, adiadas: 0, ignoradas: 0, mercados: 0, semMercado: 0, datas: 0,
+    saldo: false, balance: null, eventos: [], datasJogo: {} };
   bets = (bets || []).map(cashoutCancelado);
   state = state || await store.state();
   const seen = Object.assign({}, (state[key] && state[key].seen) || {});
@@ -320,8 +340,9 @@ export async function runCollector({ key, account, bets, balance, store, rate, s
   // Apostas novas: casa com ficha existente ou cria a ficha do coletor.
   if (fresh.length) {
     fresh.sort((a, b) => a.placedAt - b.placedAt);
-    const dates = fresh.flatMap((b) => [localDate(b.placedAt), dataDaFicha(b)]).sort();
-    const pool = (await store.betsBetweenDates(shiftDate(dates[0], -1), shiftDate(dates[dates.length - 1], 1)))
+    // Só os dias que interessam (data da aposta e do jogo, ±1 dia), em faixas: apostas espalhadas (primeira leitura de
+    // casa nova) não fazem ler todas as fichas do período entre a primeira e a última (cota de leituras do Firestore).
+    const pool = (await fichasDosDias(store, fresh.flatMap((b) => [localDate(b.placedAt), dataDaFicha(b)])))
       .filter((d) => !d.extId && !d.deletedAt && !String(d.id).startsWith('ext-') && sameHouse(d.bookie, account.house));
     const claimed = new Set();
     for (const b of fresh) {
@@ -432,6 +453,7 @@ export async function runCollector({ key, account, bets, balance, store, rate, s
       store.setBalance(account.id, { amount: balance.amount, currency: balance.currency, at: now, source });
     }
     n.saldo = true;
+    n.balance = { amount: balance.amount, currency: balance.currency };
   }
 
   n.semMercado = Object.keys(faltaMercado).length;

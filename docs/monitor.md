@@ -20,7 +20,7 @@ Três coletores gratuitos gravam no mesmo Firestore, e tudo o que o monitor most
 
 &#91;embedded content: fluxo do monitor · 4 fontes, 4 coletores, 1 banco\]
 
-O app já escuta o Firestore em tempo real, então a ficha gravada por qualquer coletor aparece sozinha. Os alertas saem do próprio coletor no PC, logo depois de cada verificação, e o resumo por período sai quando o Lucas pede (/historico no bot, respondido pelo PC). O GitHub Actions cuida só do aviso de robô parado, que precisa funcionar com o PC desligado; quem chama o GitHub nos horários é o cron-job.org.
+O app já escuta o Firestore em tempo real, então a ficha gravada por qualquer coletor aparece sozinha. Os alertas saem do próprio coletor no PC, logo depois de cada verificação, e o resumo por período e as apostas em aberto saem quando o Lucas pede (/historico e /abertas no bot, respondidos pelo PC). O GitHub Actions cuida só do aviso de robô parado, que precisa funcionar com o PC desligado; quem chama o GitHub nos horários é o cron-job.org.
 
 ## Modelo de dados no Firestore
 
@@ -78,6 +78,7 @@ Cada casa a que você der acesso vira uma conta em `settings/monitor`, com o seu
 - A chave de Trading da Cloudbet dá acesso ao status e ao histórico das apostas. Ela só sai para conta com depósito (o equivalente a 10 EUR), o que quem já aposta lá cumpre. [Fonte](https://sportsapis.dev/apis/cloudbet)
 - `monitor/cloudbet.mjs` (Node) roda **no PC do Lucas**, pela tarefa "GestaoApostas - Coletor Cloudbet" (a cada 30 min e ao entrar no Windows): busca o histórico recente e o saldo, compara com `monitor/state` e grava só o que mudou.
 - Começou no GitHub Actions (a cada 15 min), mas a Cloudbet recusa os servidores do GitHub (HTTP 403). O job `cloudbet` saiu do `monitor.yml` em 3/dez/2026; o segredo `CLOUDBET_API_KEY` do GitHub não é mais usado (pode ser apagado).
+- **Nome do mercado em "molde" (4/dez/2026, pedido do Lucas):** em alguns mercados (ex.: MMA, "Winning method") a Cloudbet manda o nome da seleção como modelo, com o time por preencher: `outcome=%7B%7Bhome%7D%7D%20by%20ko` (= "{{home}} by ko"). O leitor agora monta o texto (`nomeDaSelecao()` no `cloudbet.mjs`): tira o `outcome=`, decodifica e troca `{{home}}`/`{{away}}` pelos times do jogo (e outras chaves pelos parâmetros do mercado). Não deu para montar → usa o nome do mercado pela chave (`marketLabel()`), como antes. Ficha que já entrou assim: `robo/corrigir-mercados.ps1` (sem `-Aplicar` só mostra; com `-Aplicar` guarda o backup `{id: mercado antigo}` em `%LOCALAPPDATA%\GestaoApostas\backup-mercados-<data>.json` e grava só `market` e `updatedAt`), pelo `monitor/corrigir-mercados.mjs` (`consertarMercado()` com os times da própria ficha; só fichas da Cloudbet fora da lixeira, lidas pelo nome da casa, sem ler o histórico inteiro). Na prévia de 4/dez/2026 havia 1 ficha (Magomed Tuchalov x Ion Cutelaba: "Winning method: Magomed Tuchalov by ko"); o Lucas autorizou, mas o `-Aplicar` esbarrou na cota de leituras do dia (abaixo, "Custos") e fica para depois que ela renovar. Testes em `monitor/test/coletor.test.mjs`.
 
 ### Stake: extensão no Chrome do Lucas
 
@@ -85,7 +86,7 @@ Cada casa a que você der acesso vira uma conta em `settings/monitor`, com o seu
 - Por isso a Stake é lida por uma extensão no Chrome do próprio Lucas (`robo/extensao`). A stake.com monta a página "Minhas apostas" no servidor e deixa no HTML as respostas que buscou (`<script data-sveltekit-fetched>`). A extensão só copia dali as listas de apostas esportivas e o saldo; não faz nenhum pedido à Stake, não clica e não muda a página.
 - A leitura abre as em aberto e depois as encerradas (20 por página; se todas forem novas, ela oferece ler a página seguinte). Abrir essas páginas à mão também funciona.
 - A extensão passa o que leu a um programa do PC (native messaging do Chrome, `monitor/stake.mjs`), que grava no Firestore com o login do app, pelo mesmo `runCollector` da Cloudbet, e manda os avisos no Telegram.
-- Na primeira leitura nada é gravado: a extensão mostra a simulação (fichas `imp_` reconhecidas, fichas novas, "conferir") e o Lucas confirma.
+- Na primeira leitura nada é gravado: a extensão mostra a simulação (fichas `imp_` reconhecidas, fichas novas, "conferir") e o Lucas confirma. Depois disso, cada leitura grava sozinha (abaixo, "Gravação sozinha depois da primeira leitura").
 - Limite: uma aposta feita no celular só entra quando o Lucas pede a leitura no Chrome do PC (abaixo). Não existe "Stake parada" no resumo, porque a leitura depende dele.
 
 ### Extensão 2.0: só lê quando o Lucas pede (3/dez/2026)
@@ -102,6 +103,34 @@ Pedido do Lucas: a extensão não lê mais sozinha e a janela "Leitura de aposta
 - O programa do PC é o mesmo (`monitor/stake.mjs`, versão 4); a primeira leitura de cada casa continua sendo simulação.
 - **Betrebels: entrar sozinha (extensão 2.1.0, 3/dez/2026, pedido do Lucas, em teste).** O Chrome dele guarda o usuário e a senha da Betrebels e preenche o formulário de login. Numa leitura que ele pediu, se a Betrebels estiver sem login, a extensão abre o formulário da própria página ("Login" do topo) e aperta o "Login" dele **uma vez por dia no máximo** (`chrome.storage.local.entrouBetrebels`), só se o Chrome já tiver preenchido usuário e senha. Ela nunca digita nada, nunca lê a senha (só confere se o campo não está vazio) e não aperta se houver captcha. Se não der (campos vazios, já tentou hoje, captcha ou continuou sem login 20 s depois), vem o aviso de sempre. Só na Betrebels.
   - **Resultado do teste real (3/dez/2026):** o Chrome **não entrega** a senha preenchida à página antes de o Lucas mexer nela (proteção do Chrome contra programas que pegam senhas; não contornar). Então a extensão abre a janela de login já preenchida, não aperta, e o Lucas só clica em Login. Ele pediu para deixar assim. O aviso do Telegram da Betrebels diz para tocar em "Abrir só a Betrebels" e apertar Login.
+
+### Gravação sozinha depois da primeira leitura (4/dez/2026, extensão 2.4.0)
+
+Pedido do Lucas: não precisar confirmar cada leitura. É assim que o programa do PC (`monitor/stake.mjs`) já funcionava desde a fase 4; agora está escrito na janelinha, nos comentários e nos testes:
+
+- **Só a primeira leitura de cada casa é simulação.** "Primeira" = a conta da casa ainda não tem estado no monitor (`monitor/state.<casa>:<conta>`). Nada é gravado; a janelinha mostra o plano e o Lucas toca em "Está certo: gravar no app". Vale para a casa nova que entrar depois (por exemplo, a Marathonbet, quando sair do aprendizado) e para conta nova criada em Contas monitoradas.
+- **Depois disso, toda leitura grava sozinha** (página aberta por ele, "Ler todas as casas agora" ou "Abrir só a ..."), sem perguntar. A janelinha mostra "Gravado no app: …" e o Telegram manda a mensagem da leitura (abaixo, "Resumo por casa na mensagem da leitura"). A 4casters segue a mesma regra (simulação só no instalador, na primeira vez).
+- **Fichas em dúvida continuam com o selo "conferir":** várias fichas parecidas com a mesma aposta (a aposta é ligada à mais parecida e as outras ficam como estavam), aposta sem cotação, retorno que não bate.
+- **Nenhuma leitura apaga ficha nem junta duas fichas numa.** O coletor só cria ficha nova, liga a aposta da casa a uma ficha que já existe (preenche ID, conta, stake exata e resultado) e atualiza o resultado. Mandar para a lixeira, apagar ou juntar fichas duplicadas continua sendo só com o OK do Lucas, por fora (como a limpeza das duplicadas de 3/dez/2026).
+- Teste: `monitor/test/stake.test.mjs` ("depois da primeira leitura grava sozinho; dúvida vira conferir, nada é apagado nem juntado").
+
+### Resumo por casa na mensagem da leitura (4/dez/2026)
+
+Pedido do Lucas: a mensagem do Telegram de cada leitura começa com um resumo da casa e só depois vêm os detalhes de sempre (aposta nova, green/red, conferir, limites, lucro de hoje).
+
+```
+📥 Stake principal
+20 apostas lidas · 3 novas · 2 liquidadas · saldo R$ 812,50
+
+✅ Green +R$ 55,00 (+5,50u)
+Flamengo x Palmeiras
+…
+```
+
+- **Apostas lidas:** quantas a casa mostrou nesta leitura (na Cloudbet, as do histórico que o coletor leu). **Novas:** fichas criadas agora. **Liquidadas:** fichas que ganharam resultado nesta leitura (as que a casa liquidou agora e as novas que já vieram liquidadas).
+- **Saldo da conta:** o lido nesta leitura, na moeda da casa; fora de reais, também o valor em reais pela cotação de agora ("120,50 USDT (≈ R$ 650,70)"; sem cotação, só a moeda da casa). Se a casa não mostrou o saldo agora, vai o último guardado com a hora ("lido em 03/12 às 18:15"); se nunca leu, "saldo não lido".
+- Uma mensagem por leitura de casa, como antes, e **só quando algo mudou** (leitura sem nada novo não manda nada; a Cloudbet e a 4casters rodam a cada 30 min). No "Ler todas as casas agora", cada casa com novidade manda a sua. Na primeira importação o resumo vem antes de "Primeira leitura do histórico concluída: …".
+- Código: `resumoCasa()`, `saldoTexto()` e `moedaS()` no `monitor/avisos.mjs`; `runCollector()` devolve `n.lidas` e `n.balance`. Os coletores (`stake.mjs`, `cloudbet.mjs`, `4casters.mjs`) passam a conta, as lidas e a cotação ao `avisosDaColeta()`. O registro no PC continua só com contagens. Testes: `monitor/test/avisos.test.mjs`.
 
 ### Leitura sozinha (extensão 1.3 a 1.6, histórico; desligada na 2.0)
 
@@ -215,6 +244,17 @@ Pedido do Lucas: em vez do resumo automático das 23h, pedir o resumo quando qui
 - **Instaladores:** o `telegram.ps1` para o bot enquanto procura o chat (instalador com `-TrocarTelegram`) e religa no fim. `desinstalar-bot.ps1` tira a tarefa e o comando do menu; os outros desinstaladores preservam o login e o Telegram enquanto o bot estiver instalado.
 - Testes: `monitor/test/bot.test.mjs` (períodos, contas iguais às do app, mensagem, só o chat do Lucas, comando antigo, app fora do ar, laço com falha de rede, trava, nada é gravado).
 
+### Apostas em aberto (/abertas, 4/dez/2026)
+
+Pedido do Lucas: ver as apostas pendentes e quanto está em jogo.
+
+- **Como usa:** manda `/abertas` ao bot, ou toca no botão **Em aberto**, que agora fica embaixo dos botões do /historico (e embaixo de cada resumo). O comando aparece no menu "/" da conversa dele.
+- **O que vem:** quantas apostas estão em aberto, o total **em jogo** (R$ e u) e o **retorno possível** (stake × odd, R$ e u). Depois, **por casa** (a com mais apostas primeiro; quanto está em jogo nela) e, em cada casa, cada aposta pela data do jogo: data ("Hoje", "Amanhã" ou dd/mm), jogo, mercado @ odd e as **unidades apostadas** (na mesma tarde o Lucas pediu para tirar da linha de cada aposta a stake e o retorno em reais; os totais do topo e de cada casa continuam). Ficha com o selo "conferir" leva ⚠️. Com mais de uma banca, cada banca tem os seus totais (cada uma tem a sua unidade) e o topo mostra o total geral em R$. Fichas da lixeira não entram.
+- **Lista grande:** vai em várias mensagens (até 5, sem partir uma aposta ao meio); os botões vão na última. Se nem 5 bastarem, a última termina em "… e mais N apostas em aberto: veja no app".
+- **Só para o Lucas** e **só lê**, como o /historico (mesmo chat, mesmo login do app). Lê `settings/banks` e as fichas com `result = pendente` (`openBets()`, uma consulta, nas duas lojas: `firestore-rest.mjs` e `firestore.mjs`). Registro `bot.log`: "Em aberto enviado (N apostas)."
+- **Para valer no PC:** os arquivos novos do `monitor/` vão para `%LOCALAPPDATA%\GestaoApostas\monitor` (instalador ou cópia) e o bot é reiniciado (o comando novo entra no menu "/" quando o bot liga).
+- Testes: `monitor/test/bot.test.mjs` (lista e totais, lixeira e liquidadas fora, várias bancas, várias mensagens, botão, só o chat do Lucas, app fora do ar) e `monitor/test/emulador-rest.test.mjs` (a consulta das pendentes com as regras do Firestore).
+
 ## Aviso de coletor parado: cron-job.org (3/dez/2026)
 
 - **O que aconteceu:** o agendamento do GitHub (`schedule` no `monitor.yml`) **nunca disparou** neste repositório. De 1/dez (workflow criado) a 3/dez/2026 a lista de execuções tem só as 2 rodadas à mão: nenhuma das ~40 do coletor de 15 min (antes de ser desligado), nenhum resumo das 23h, nenhuma checagem de parado. O workflow está ativo, o repositório é público e não é fork, os commits são do Lucas e o disparo à mão funciona. O GitHub não garante o agendamento e não mostra erro; não há conserto confiável do nosso lado.
@@ -232,7 +272,7 @@ O repositório é público: qualquer um pode ver o código, mas os segredos e os
 
 - **Segredos só em GitHub Secrets:** `CLOUDBET_API_KEY`, `FIREBASE_SERVICE_ACCOUNT`, `FIREBASE_UID`, `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`. Nunca no código, no `index.html` ou em `settings/`.
 - **No PC, segredos só no Gerenciador de Credenciais do Windows:** a chave da Cloudbet, o login do app do coletor no PC e o token do bot do Telegram (os alertas e o /historico saem do PC). O Lucas digita no instalador; os registros locais (`cloudbet.log`, `bot.log`…) também só têm contagens.
-- **O bot só responde ao Lucas.** O /historico só é atendido quando a mensagem vem do chat guardado no PC (conversa privada, mesmo remetente); o resto é ignorado sem resposta. O bot só lê o Firestore e o comando aparece no menu "/" só na conversa dele.
+- **O bot só responde ao Lucas.** O /historico e o /abertas só são atendidos quando a mensagem vem do chat guardado no PC (conversa privada, mesmo remetente); o resto é ignorado sem resposta. O bot só lê o Firestore e os comandos aparecem no menu "/" só na conversa dele.
 - **Chave do cron-job.org:** fine-grained, só do repositório `gestao-de-apostas`, só com "Actions: Read and write". Com ela dá para disparar ou cancelar execuções do workflow, e mais nada: não lê os segredos nem mexe no código. Fica só no cron-job.org (o Lucas cola lá; nunca no chat nem no repositório).
 - **Logs do Actions também são públicos.** Os scripts não imprimem valores, eventos, saldos nem IDs, só contagens ("2 novas, 1 liquidada").
 - **O workflow dispara só por agenda, à mão ou pela API com a chave do Lucas** (`schedule` e `workflow_dispatch`; o cron-job.org usa a API), nunca por pull request. Assim, um fork não chega aos segredos.
@@ -245,7 +285,26 @@ O repositório é público: qualquer um pode ver o código, mas os segredos e os
 
 ## Orçamento das cotas gratuitas
 
-O monitor usa cerca de 1% das cotas diárias do Firestore. O que mais lê continua sendo a sincronização completa do próprio app, que relê o histórico inteiro (cerca de 2,6 mil fichas) uma vez por dia em cada aparelho.
+O monitor usa cerca de 1% das cotas diárias do Firestore. O que mais lê continua sendo a sincronização completa do próprio app, que relê o histórico inteiro (cerca de 4,3 mil fichas, contando a lixeira) uma vez por dia em cada aparelho.
+
+**A cota de leituras acabou em 4/dez/2026 (~13h15):** o Firestore passou a responder `HTTP 429 RESOURCE_EXHAUSTED` ("Quota exceeded") para toda leitura (o login do app continua funcionando; ler as fichas, não). No plano grátis (Spark) a cota volta à meia-noite do horário do Pacífico (**5h de Brasília**). Enquanto isso: os coletores da Cloudbet e da 4casters falham a cada 30 min (conta como falha passageira, então o Telegram avisa só depois de 2 h e avisa quando voltar), o bot responde "Não consegui ler o app agora" e a sincronização do app não traz nada novo. Desde então o `describe()` explica esse erro como "limite de uso… se continuar, a cota grátis do dia acabou e volta às 5h de Brasília". Cada leitura do histórico inteiro gasta **~4,3 mil** das 50 mil (são 4.322 fichas contando a lixeira, não 2,6 mil): sincronização completa de cada aparelho (1 vez por dia), "Tudo" do /historico, prévias das correções `corrigir-*` e scripts de conferência.
+- **Investigação (4/dez/2026), pelos registros do PC e das sessões do Claude** (o console do Firebase, Firestore → Uso, daria o número exato por hora): (1) **~22 mil (≈ 43%) foram scripts de conferência das sessões do Claude** que leram o histórico inteiro 5 vezes entre 12h25 e 13h13 (1win, cashouts, MyStake duas vezes e a prévia do `corrigir-mercados`, que foi a que estourou); (2) a sincronização completa do app, ~4,3 mil por aparelho por dia; (3) as simulações da primeira leitura de casa nova: cada página que chega roda tudo de novo e relê todas as fichas do período das apostas (MyStake: 10 vezes as fichas de 20/nov a 3/dez; 1win: 4 vezes); (4) o resto (coletores a cada 30 min, bot, avisos) é pouco: só o estado e as fichas que mudaram. O PC ficou desligado até 12h07, então a manhã foi só do app nos aparelhos.
+- **Daqui para frente:** sessões do Claude e scripts usam consultas filtradas (`betsOfHouse`, `openBets`, `betsBetweenDates`, `getBets`), nunca o histórico inteiro, e o `corrigir-mercados` já lê só as fichas da Cloudbet.
+
+**Mudanças para gastar menos leituras (4/dez/2026, pedido do Lucas):**
+
+| Onde | Antes | Agora |
+| --- | --- | --- |
+| App: download completo | todas as fichas (~4,3 mil) a cada 24 h em cada aparelho | a cada **7 dias** por aparelho, no primeiro uso ou pelo botão **"Baixar tudo de novo"** (Banca e dados → Sincronização na nuvem); no resto, só o que mudou, com folga de 10 min para relógios diferentes (`FULL_SYNC_INTERVAL_MS`, `SYNC_MARGIN_MS`) |
+| App: ao voltar para a aba | configurações + o que mudou (~7 leituras) a cada 30 s de troca de foco | com o tempo real ligado, no máximo a cada **5 min** (sem ele, 30 s) |
+| Bot: "Tudo" e os outros botões | "Tudo" relia o histórico inteiro a cada toque | **cópia das fichas no PC** (`monitor/copia.mjs`, `fichas-bot.json`): o primeiro "Tudo" lê inteiro; depois, cada pedido busca só o que mudou (`betsUpdatedSince` e `tombstonesSince`, 2 consultas) e responde da cópia; relê inteira a cada 7 dias. Antes do primeiro "Tudo", os outros botões usam as consultas filtradas |
+| Coletores: casar aposta nova | lia todas as fichas entre o dia da primeira e o da última aposta nova | só os dias das apostas (data da aposta e do jogo, ±1 dia), em faixas (`faixasDeDias`/`fichasDosDias` no `comum.mjs`) |
+| Extensão: simulação da primeira leitura | cada página que chegava relia tudo (MyStake: 10 vezes) | o que a simulação leu fica no PC por 15 min (`monitor/cache.mjs`, `cache-<casa>.json`); a leitura que grava lê fresco e apaga o cache |
+| Mensagem da leitura no Telegram | lia as fichas de segunda-feira em diante sempre que havia novidade | só o que a mensagem usa: stop da semana ligado → desde segunda; só o do dia → desde hoje; sem stop → só as de hoje e só se houve green/red; senão, nenhuma |
+
+Estimativa depois disso, num dia normal: app ~1,5 mil por aparelho (o download semanal dividido pelos dias + conferências), coletores e extensão ~600, bot poucas dezenas: **uns 3 a 5 mil por dia, menos de 10% da cota grátis**. O que ainda pode estourar: scripts e sessões lendo o histórico inteiro várias vezes, ou "Baixar tudo de novo" apertado muitas vezes no mesmo dia (cada um ~4,3 mil).
+
+**Plano pago (Blaze), se um dia precisar:** paga só o que passar da cota grátis, que continua a mesma. Leitura extra custa cerca de US$ 0,03 a 0,06 por 100 mil, conforme a região do banco ([Firebase](https://firebase.google.com/docs/firestore/pricing), [Google Cloud](https://cloud.google.com/firestore/pricing)): um dia como 4/dez/2026 (um pouco acima de 50 mil) sairia por menos de 1 centavo de dólar. Exige cartão e não tem teto de gasto (só alertas de orçamento). Também libera a conferência de resultados pelo Gemini com pesquisa Google (`AI_CHECK_ON`).
 
 | Serviço | Cota gratuita | Uso estimado do monitor |
 | --- | --- | --- |
@@ -257,7 +316,7 @@ O monitor usa cerca de 1% das cotas diárias do Firestore. O que mais lê contin
 | API da Cloudbet | sem plano pago ([sportsapis.dev](https://sportsapis.dev/apis/cloudbet)) | 48 verificações por dia (a cada 30 min, com o PC ligado) |
 | Telegram Bot API | gratuita | algumas mensagens por dia; o bot do /historico fica com uma conexão aberta esperando (getUpdates), sem custo |
 | cron-job.org | gratuito | 3 chamadas por dia ao GitHub (aviso de coletor parado) |
-| Firestore, leituras do /historico | dentro dos 50 mil por dia | "Tudo" lê o histórico inteiro (~2,6 mil fichas) a cada toque; os outros botões, só o período |
+| Firestore, leituras do /historico | dentro dos 50 mil por dia | "Tudo" lê o histórico inteiro (~4,3 mil fichas, contando a lixeira) a cada toque; os outros botões, só o período |
 | Robô no PC (Node e Playwright) | software livre, roda no próprio PC | só a energia do PC, que já fica ligado |
 
 No plano Spark, cota estourada desliga o produto até o período virar, em vez de gerar cobrança ([Firebase](https://firebase.google.com/docs/projects/billing/firebase-pricing-plans)).
@@ -286,7 +345,8 @@ Sete fases e uma reserva, cada uma útil sozinha, indo da mais segura à mais tr
    - Versão 1.4.0 (2/dez/2026): leitura sozinha ao abrir o Chrome, de 3 em 3 h e às 22h45 (em vez de a cada 30 min) e leitura quando o Lucas abre Minhas apostas. Testada num Edge de teste aberto normalmente: horários marcados certos, leitura de 1 minuto começando sozinha numa janela minimizada que nunca pegou o foco, a parte da Duel presente desde a página inicial e continuando em Esportes, e a troca de endereço da Stake para Minhas apostas disparando a leitura só da Stake. Testado num Edge de teste com a extensão de verdade (sem login): janela minimizada com as três casas do começo ao fim, "não está logado" na Duel e na Weiss, Stake fechando no limite de tempo, janela fechada no fim. O Windows cria a janela normal mesmo pedindo minimizada; a extensão minimiza de novo nos primeiros segundos.
    - Extensão 2.0 (3/dez/2026, pedido do Lucas): só lê quando ele pede (página aberta por ele ou "Ler todas as casas agora" numa aba no fundo que fecha no fim), sem a janela da leitura; aviso de login caído no Telegram (1 por dia e casa); Melbet (endereço escolhido na janelinha); MyStake e Marathonbet em aprendizado; data da ficha = data do jogo; saldo de todas as casas. Testes: `monitor/test/extensao-fundo.test.mjs`, `melbet.test.mjs`, `datas.test.mjs`.
    - Extensão 2.2.0 (3/dez/2026): leitor da MyStake (programa do PC versão 5). Teste: `monitor/test/mystake.test.mjs`. Falta o primeiro uso real no Chrome do Lucas.
-   - Extensão 2.3.0 (4/dez/2026): leitor da 1win (programa do PC versão 6). Teste: `monitor/test/onewin.test.mjs`. Falta o primeiro uso real no Chrome do Lucas.
+   - Extensão 2.3.0 (4/dez/2026): leitor da 1win (programa do PC versão 6). Teste: `monitor/test/onewin.test.mjs`. Primeiro uso real em 4/dez/2026: 17 lidas, 17 fichas novas, conta "1win principal" criada.
+   - Extensão 2.4.0 (4/dez/2026): a janelinha diz que, depois da primeira leitura, cada leitura grava sozinha ("Gravado no app: …"); o Telegram começa cada mensagem de leitura pelo resumo da casa; o bot ganhou o /abertas. Programa do PC continua na versão 6 (a conversa com a extensão não mudou).
 6. **Conciliação de saldo.** Comparação da variação de saldo por conta, com alerta.
    - Pronto quando: um depósito não registrado gera alerta.
 7. **Menu Compartilhar.** `share_target` no manifest e no `sw.js`.

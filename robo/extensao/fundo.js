@@ -9,7 +9,8 @@
 //   como um F5;
 // - no botão "Ler todas as casas agora": abre as casas uma de cada vez numa aba em segundo plano e fecha a aba no fim.
 // - no botão "Abrir só a ...": abre a casa numa aba visível (para a primeira importação: rolar a lista, mudar datas).
-// Na primeira vez de cada casa nada é gravado (simulação); ele confirma no botão da extensão.
+// Na primeira vez de cada casa nada é gravado (simulação); ele confirma no botão da extensão. Depois disso toda leitura
+// grava sozinha no app (o que fica em dúvida leva o selo "conferir"; nenhuma leitura apaga ou junta fichas).
 // Sem login numa leitura pedida por ele: "!" no ícone e aviso no Telegram (o programa do PC manda no máximo um por dia
 // e por casa).
 // A Marathonbet ainda está em "aprendizado": a extensão guarda no PC (arquivo local) as respostas da página de

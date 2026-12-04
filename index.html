@@ -1171,6 +1171,7 @@
             <div class="form-actions" style="margin-top:12px;">
               <button type="button" class="btn-primary" id="cloud-login">Entrar</button>
               <button type="button" id="cloud-signup">Criar conta</button>
+              <button type="button" id="cloud-full" style="display:none;" title="Baixa todas as fichas da nuvem de novo (o app já faz isso sozinho uma vez por semana)">Baixar tudo de novo</button>
               <button type="button" id="cloud-logout" style="display:none;">Sair</button>
             </div>
           </form>
@@ -1509,7 +1510,11 @@ const SYNCED_IDS_KEY = 'apostas_synced_ids_v1';
 const LAST_SYNC_KEY = 'apostas_last_sync_v1';
 const LAST_FULL_SYNC_KEY = 'apostas_last_full_sync_v1';
 const BACKUP_KEY = 'apostas_last_backup_v1';
-const FULL_SYNC_INTERVAL_MS = 24*60*60*1000;
+// Download completo (todas as fichas, ~4,3 mil leituras do Firestore) só a cada 7 dias por aparelho; no resto, só o que
+// mudou. A cota grátis é de 50 mil leituras por dia e acabou em 4/dez/2026. Botão "Baixar tudo de novo" na Sincronização.
+const FULL_SYNC_INTERVAL_MS = 7*24*60*60*1000;
+// Folga para relógios de aparelhos diferentes: pede de novo o que mudou nos 10 min antes da última sincronização.
+const SYNC_MARGIN_MS = 10*60*1000;
 const TRASH_DAYS = 30;
 let bets = [];
 let loaded = false;
@@ -1583,7 +1588,7 @@ async function incrementalSyncFromCloud(){
   let last = 0;
   try{ last = parseInt(localStorage.getItem(LAST_SYNC_KEY) || '0', 10) || 0; }catch(e){}
   if(!last) return fullSyncFromCloud();
-  const since = last - 2*60*1000;
+  const since = last - SYNC_MARGIN_MS;
   const [changed, deletedIds] = await Promise.all([c.loadSince(since), c.loadDeletedSince(since)]);
   if(changed.length || deletedIds.length){
     const byId = new Map(bets.map(b => [b.id, b]));
@@ -1653,7 +1658,10 @@ function applyRemote(changed, deletedIds){
 // Ao voltar para o app (celular desbloqueado, aba trocada): confere a nuvem e religa o tempo real se ele caiu.
 async function refreshOnReturn(){
   const c = window.cloudBets;
-  if(document.hidden || refreshing || !(c?.user && c.loadSince) || Date.now() - lastRefresh < 30*1000) return;
+  // Com o tempo real ligado, as mudanças já chegam sozinhas: confere a nuvem no máximo a cada 5 min (cada conferência
+  // custa umas 7 leituras e no PC o foco muda o tempo todo). Sem ele, a cada 30 s.
+  const intervalo = watchStop ? 5*60*1000 : 30*1000;
+  if(document.hidden || refreshing || !(c?.user && c.loadSince) || Date.now() - lastRefresh < intervalo) return;
   refreshing = true;
   try{
     await syncSettingsFromCloud();
@@ -3472,9 +3480,25 @@ function updateCloudUI(){
   if(!c){ status.textContent = 'Carregando o Firebase… (se não sair daqui, verifique a internet ou um bloqueador de anúncios)'; return; }
   if(!c.configured){ status.textContent = 'Firebase indisponível — modo local, salvando só neste aparelho.'; toggle.style.display = 'none'; return; }
   toggle.style.display = '';
-  if(c.user){ status.textContent = 'Sincronizado como ' + c.user.email + '. O que você registrar aqui aparece nos outros aparelhos logados.'; toggle.textContent = 'Conta'; logout.style.display = ''; $('cloud-login').style.display = 'none'; $('cloud-signup').style.display = 'none'; }
-  else { status.textContent = 'Não logado — as fichas ficam só neste aparelho até você entrar.'; toggle.textContent = 'Entrar'; logout.style.display = 'none'; $('cloud-login').style.display = ''; $('cloud-signup').style.display = ''; }
+  if(c.user){ status.textContent = 'Sincronizado como ' + c.user.email + '. O que você registrar aqui aparece nos outros aparelhos logados.'; toggle.textContent = 'Conta'; logout.style.display = ''; $('cloud-full').style.display = ''; $('cloud-login').style.display = 'none'; $('cloud-signup').style.display = 'none'; }
+  else { status.textContent = 'Não logado — as fichas ficam só neste aparelho até você entrar.'; toggle.textContent = 'Entrar'; logout.style.display = 'none'; $('cloud-full').style.display = 'none'; $('cloud-login').style.display = ''; $('cloud-signup').style.display = ''; }
 }
+// Download completo à mão (o automático é a cada 7 dias): para quando algo parecer diferente entre os aparelhos.
+$('cloud-full').addEventListener('click', async () => {
+  if(!window.cloudBets?.user) return;
+  const btn = $('cloud-full'); btn.disabled = true;
+  setSync('warn', 'Baixando tudo…');
+  try{
+    await fullSyncFromCloud();
+    setSync('ok', 'Sincronizado · ' + (window.cloudBets.user.email || 'conta'));
+    render();
+    showToast('Tudo baixado de novo', bets.length + ' fichas neste aparelho.', 'ok');
+  }catch(e){
+    console.warn(e);
+    setSync('err', 'Nuvem indisponível');
+    showToast('Não foi possível baixar', 'Tente de novo daqui a pouco (se for o limite grátis do dia, ele volta às 5h).', 'err');
+  }finally{ btn.disabled = false; }
+});
 $('cloud-toggle').addEventListener('click', () => { const f = $('cloud-form'); f.style.display = f.style.display === 'none' ? '' : 'none'; });
 $('cloud-login').addEventListener('click', async () => {
   try{ await window.cloudBets.login($('cloud-email').value.trim(), $('cloud-password').value); $('cloud-form').style.display = 'none'; }

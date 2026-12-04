@@ -23,6 +23,10 @@ export function openStore({ serviceAccount, uid }) {
     async state() { const s = await stateRef.get(); return s.exists ? s.data() : {}; },
     async betsToReview() { return (await betsCol.where('review', '==', 'conferir').get()).docs.map(withId); },
     async allBets() { return (await betsCol.get()).docs.map(withId); },
+    async openBets() { return (await betsCol.where('result', '==', 'pendente').get()).docs.map(withId); },
+    async betsOfHouse(house) { return (await betsCol.where('bookie', '==', String(house)).get()).docs.map(withId); },
+    async betsUpdatedSince(ms) { return (await betsCol.where('updatedAt', '>', Math.floor(ms)).get()).docs.map(withId); },
+    async tombstonesSince(ms) { return (await user.collection('tombstones').where('deletedAt', '>', Math.floor(ms)).get()).docs.map((s) => s.id); },
     async getBets(ids) {
       const out = new Map();
       for (const part of chunks([...new Set(ids)], 300)) {

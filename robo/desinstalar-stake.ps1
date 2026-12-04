@@ -15,7 +15,8 @@ try { $outros = Get-ScheduledTask -TaskName 'GestaoApostas - Coletor Cloudbet', 
 if ($outros) {
     foreach ($nome in 'extensao-stake', 'stake-host.bat', 'stake-host.json', 'stake.log', 'stake.log.antigo', 'stake.trava', 'avisos-stake.json',
             'duel.trava', 'avisos-duel.json', 'weiss.trava', 'avisos-weiss.json', 'betrebels.trava', 'avisos-betrebels.json',
-            'mystake.trava', 'avisos-mystake.json', 'melbet.trava', 'avisos-melbet.json', 'onewin.trava', 'avisos-onewin.json') {
+            'mystake.trava', 'avisos-mystake.json', 'melbet.trava', 'avisos-melbet.json', 'onewin.trava', 'avisos-onewin.json',
+            'cache-stake.json', 'cache-duel.json', 'cache-weiss.json', 'cache-betrebels.json', 'cache-melbet.json', 'cache-mystake.json', 'cache-onewin.json') {
         $p = Join-Path $base $nome
         if (Test-Path $p) { Remove-Item $p -Recurse -Force }
     }

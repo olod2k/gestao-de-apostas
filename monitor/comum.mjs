@@ -132,10 +132,15 @@ export function sameEvent(ficha, ev) {
   }
   return overlap(f1 + ' ' + f2, ev.team1 + ' ' + ev.team2) >= 0.6;
 }
-// Várias fichas parecidas (ex.: várias props no mesmo jogo): fica a de odd igual e, se ainda sobrar mais de uma,
-// a de stake próxima (até 3%). Se continuar mais de uma, o coletor cria a própria ficha com "conferir".
-export function narrow(cands, odd, stake) {
+// Várias fichas parecidas (ex.: várias props no mesmo jogo): fica a de resultado igual (aposta já liquidada na casa e
+// ficha já liquidada pelo Lucas), depois a de odd igual e, se ainda sobrar mais de uma, a de stake próxima (até 3%).
+// Se continuar mais de uma, o coletor cria a própria ficha com "conferir".
+export function narrow(cands, odd, stake, status) {
   let c = cands;
+  if (c.length > 1 && FINAL.has(status)) {
+    const mesmo = c.filter((d) => d.result === status);
+    if (mesmo.length) c = mesmo;
+  }
   const sameOdd = c.filter((d) => Math.abs(Number(d.odd) - Number(odd)) < 0.005);
   if (sameOdd.length) c = sameOdd;
   if (c.length > 1 && stake > 0) {
@@ -145,6 +150,10 @@ export function narrow(cands, odd, stake) {
   return c;
 }
 export const oddClose = (a, b) => Number(a) > 0 && Number(b) > 0 && Math.abs(Number(a) - Number(b)) / Number(b) <= 0.05;
+// A ficha pode ser a aposta da casa: odd parecida com a odd paga ou com a odd antes do boost (oddOriginal, Stake), ou as
+// duas devolvidas (aposta anulada ou retirada pela casa: na ficha do Lucas a odd costuma ficar 1).
+export const oddCombina = (d, b) => oddClose(d.odd, b.odd) || (Number(b.oddOriginal) > 0 && oddClose(d.odd, b.oddOriginal)) ||
+  (b.status === 'void' && d.result === 'void');
 
 // Múltipla da casa × ficha existente: a ficha é múltipla (pelo tipo ou pelo texto, como vem do Pro Stake e do print)
 // ou é de um dos jogos da múltipla. A odd e a data já foram conferidas antes.
@@ -175,7 +184,9 @@ const dec = (v) => { const [s, id] = String(v || '').split('|'); return { s, id:
 // Dois campos opcionais da aposta (4casters, exchange):
 //   - marca: muda quando a aposta muda sem mudar de status (ordem casada aos pedaços: a stake cresce). Mudou a marca,
 //     a ficha recebe a stake (e a odd, com oddExata) nova;
-//   - oddExata: a odd da casa é a que dá o lucro exato (já desconta a comissão da exchange); vale também na ficha casada.
+//   - oddExata: a odd da casa é a que dá o lucro exato (já desconta a comissão da exchange; Stake: odd com boost); vale
+//     também na ficha casada.
+//   - oddOriginal (Stake): odd antes do boost, só para achar a ficha do Lucas feita com ela.
 const statusVisto = (b) => (b.marca != null && b.marca !== '' ? `${b.status}~${b.marca}` : b.status);
 export async function runCollector({ key, account, bets, balance, store, rate, state, source = 'api', duvida = 'nova', now = Date.now(), extra = null }) {
   const n = { novas: 0, casadas: 0, conferir: 0, atualizadas: 0, adiadas: 0, ignoradas: 0, mercados: 0, semMercado: 0, saldo: false, eventos: [] };
@@ -286,11 +297,11 @@ export async function runCollector({ key, account, bets, balance, store, rate, s
       const cashout = b.status === 'cashout' && r ? b.payout * r : undefined;
       const orig = { currency: b.currency, stake: b.stake, payout: b.payout, rate: r || null };
       const multi = b.kind === 'multipla';
-      let parecidas = pool.filter((d) => !claimed.has(d.id) && Math.abs(dayDiff(d.date, date)) <= 1 && oddClose(d.odd, b.odd) &&
+      let parecidas = pool.filter((d) => !claimed.has(d.id) && Math.abs(dayDiff(d.date, date)) <= 1 && oddCombina(d, b) &&
         (multi ? pareceMultipla(d, b) : sameEvent(d, ev)));
       // Múltipla: ficha que é múltipla ganha da ficha simples de um dos jogos.
       if (multi && parecidas.some(fichaMultipla)) parecidas = parecidas.filter(fichaMultipla);
-      const cands = narrow(parecidas, b.odd, stake);
+      const cands = narrow(parecidas, b.odd, stake, b.status);
       const emDuvida = cands.length > 1;
       const escolhida = cands.length === 1 ? cands[0] : emDuvida && duvida === 'mais-parecida' ? maisParecida(cands, b.odd, stake, date) : null;
 

@@ -1,4 +1,4 @@
-﻿# Roda o coletor da Cloudbet uma vez. O Agendador de Tarefas do Windows chama este arquivo a cada 15 min
+﻿# Roda o coletor da Cloudbet uma vez. O Agendador de Tarefas do Windows chama este arquivo a cada 30 min
 # (tarefa "GestaoApostas - Coletor Cloudbet", criada pelo instalar-cloudbet.ps1).
 # O registro fica em %LOCALAPPDATA%\GestaoApostas\cloudbet.log e só tem contagens (nunca chaves, valores ou eventos).
 

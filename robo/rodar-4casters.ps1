@@ -1,4 +1,4 @@
-﻿# Roda o coletor da 4casters uma vez. O Agendador de Tarefas do Windows chama este arquivo a cada 15 min
+﻿# Roda o coletor da 4casters uma vez. O Agendador de Tarefas do Windows chama este arquivo a cada 30 min
 # (tarefa "GestaoApostas - Coletor 4casters", criada pelo instalar-4casters.ps1).
 # O registro fica em %LOCALAPPDATA%\GestaoApostas\4casters.log e só tem contagens (nunca chaves, valores ou eventos).
 #  -Simular: mostra na tela o que faria, sem gravar nada (o instalador usa na primeira vez).

@@ -1,4 +1,4 @@
-// Coletor da Cloudbet (fase 2 do docs/monitor.md). Roda a cada 15 min: no PC do Lucas (plano B, robo/) ou no GitHub Actions.
+// Coletor da Cloudbet (fase 2 do docs/monitor.md). Roda a cada 30 min no PC do Lucas (plano B, robo/) ou no GitHub Actions.
 // Só LÊ, pela API oficial (chave de Trading): histórico de apostas e saldo. Nunca chama o endpoint de apostar.
 // Os logs do Actions são públicos: este script só imprime contagens, nunca valores, eventos, saldos ou IDs.
 //

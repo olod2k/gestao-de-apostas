@@ -21,6 +21,24 @@ const ENCERRADA = new Set(['settled', 'settledManual']);
 
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const txt = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
+const perto = (a, b) => Math.abs(a - b) <= Math.max(0.011, Math.abs(b) * 0.005);
+
+// Boost de odd (e Stake Shield): a Stake guarda a odd que vale em customPrices ({ customOdds, originalOdds }); o
+// potentialMultiplier e as odds das pernas continuam com a odd de antes do boost (ex.: Houston 1,46 → 1,90).
+// Devolve a odd com o boost, ou null se a aposta não tem boost.
+export function oddComBoost(bet, odd) {
+  const lista = [].concat((bet && bet.customPrices) || []).filter((c) => c && num(c.customOdds) > 1);
+  if (!lista.length) return null;
+  if (lista.length === 1) {
+    const co = num(lista[0].customOdds), oo = num(lista[0].originalOdds);
+    if (odd > 1 && perto(odd, co)) return null; // a odd da aposta já é a do boost
+    if (!(oo > 1) || !(odd > 1) || perto(odd, oo)) return co;
+    return odd * co / oo; // boost numa perna da múltipla
+  }
+  let o = odd > 1 ? odd : 1;
+  for (const c of lista) if (num(c.originalOdds) > 1) o = o * num(c.customOdds) / num(c.originalOdds);
+  return o > 1 && !perto(o, odd) ? o : null;
+}
 
 // "Flamengo x Palmeiras" pelos times da partida (mandante primeiro); torneio de longo prazo (outright): o nome dele.
 export function evento(fx) {
@@ -70,7 +88,9 @@ function pernaCruzada(o) {
 // Resultado no formato do app a partir do status e do retorno real (payout = retorno total na moeda da casa).
 // Quando o retorno não bate com green, red, devolvida ou meio green/red (dead heat, perna anulada numa múltipla,
 // promoção), vira "cashout" com o valor real e fica para conferir (mesma regra da Cloudbet no PARTIAL).
-export function resultado({ status, amount, payout, odd, retiradas = [] }) {
+// Aposta retirada pela casa (a Stake marca como cashout de volta a stake inteira, ou com voidReason) = devolvida.
+// Green que pagou mais que a odd (boost que a lista não trouxe): green com a odd paga (oddPaga) e "conferir".
+export function resultado({ status, amount, payout, odd, retiradas = [], voidReason }) {
   const s = String(status || '');
   if (/^rejected/i.test(s)) return { recusada: true };
   if (EM_ABERTO.has(s)) return { status: 'pendente', payout: 0 };
@@ -78,13 +98,14 @@ export function resultado({ status, amount, payout, odd, retiradas = [] }) {
   if (s === 'cancelled') return { status: 'void', payout: amount };
   if (s === 'cashout') {
     const ret = payout > 0 ? payout : soma;
+    if (amount > 0 && retiradas.length <= 1 && (txt(voidReason) || Math.abs(ret - amount) <= 0.011)) return { status: 'void', payout: amount };
     return { status: 'cashout', payout: ret, review: retiradas.length > 1 || (soma > 0 && Math.abs(soma - payout) > 0.01) };
   }
   if (ENCERRADA.has(s)) {
     if (soma > 0) return { status: 'cashout', payout: payout + soma, review: true }; // parte retirada antes, resto liquidado
-    const perto = (a, b) => Math.abs(a - b) <= Math.max(0.011, Math.abs(b) * 0.005);
     if (payout <= 0.004) return { status: 'loss', payout: 0 };
     if (odd > 0 && perto(payout, amount * odd)) return { status: 'win', payout };
+    if (odd > 0 && amount > 0 && payout > amount * odd) return { status: 'win', payout, oddPaga: payout / amount, review: true };
     if (perto(payout, amount)) return { status: 'void', payout };
     if (odd > 0 && perto(payout, amount * (1 + odd) / 2)) return { status: 'halfwin', payout };
     if (perto(payout, amount / 2)) return { status: 'halfloss', payout };
@@ -105,16 +126,25 @@ export function converter(tipo, bet, iid) {
   const pernas = outcomes.map(tipo === 'SwishBet' ? pernaJogador : tipo === 'SportsbookXMultiBet' ? pernaCruzada : pernaEsporte);
   const prod = pernas.reduce((p, l) => p * (l.odd > 0 ? l.odd : 1), 1);
   const potencial = num(tipo === 'SportsbookXMultiBet' ? bet._potentialMultiplier : bet.potentialMultiplier);
-  const odd = potencial > 1 ? potencial : pernas.length ? prod : num(bet.odds);
+  const semBoost = potencial > 1 ? potencial : pernas.length ? prod : num(bet.odds);
+  const boost = oddComBoost(bet, semBoost);
+  let odd = boost || semBoost;
   const r = resultado({ status: tipo === 'SportsbookXMultiBet' ? bet._betStatus : bet.status, amount, payout: num(bet.payout), odd,
-    retiradas: Array.isArray(bet.cashouts) ? bet.cashouts : [] });
+    retiradas: Array.isArray(bet.cashouts) ? bet.cashouts : [], voidReason: bet.voidReason });
   if (r.recusada) return { ignorar: 'recusadas' };
   if (r.desconhecido) return { ignorar: 'status desconhecido' };
+  if (r.oddPaga) odd = r.oddPaga;
 
   const jogos = new Set(pernas.map((l) => l.fixture || l.event));
   const comum = (k) => { const v = new Set(pernas.map((l) => l[k]).filter(Boolean)); return v.size === 1 ? [...v][0] : ''; };
   const out = { extId: id, placedAt, odd, currency: txt(bet.currency).toUpperCase() || 'BRL', stake: amount, payout: r.payout, status: r.status,
     sport: comum('sport'), competition: comum('competition') };
+  // Com boost, a odd que vale é a da casa (também na ficha que o Lucas fez com a odd de antes); a original só ajuda a
+  // achar essa ficha. Devolvida fica com a odd que o Lucas escreveu.
+  if (boost || r.oddPaga) {
+    out.oddOriginal = semBoost;
+    if (r.status !== 'void') out.oddExata = true;
+  }
   if (pernas.length > 1 && jogos.size > 1) {
     // Múltipla: igual ao app ("Múltipla" no evento e as seleções no mercado).
     out.kind = 'multipla';

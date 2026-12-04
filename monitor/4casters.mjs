@@ -1,5 +1,5 @@
 // Coletor da 4casters (exchange de apostas, 4casters.io), pela API oficial (docs.4casters.io), no PC do Lucas, como o
-// da Cloudbet: o Agendador de Tarefas do Windows roda este arquivo a cada 15 min (robo/rodar-4casters.ps1).
+// da Cloudbet: o Agendador de Tarefas do Windows roda este arquivo a cada 30 min (robo/rodar-4casters.ps1).
 // Só LÊ: saldo (GET /user/getMe), apostas casadas em aberto (GET /user/getMatchedBets) e liquidadas
 // (GET /user/v2/getGradedSince). A chave da 4casters também deixa apostar (não existe chave "só leitura"), mas este
 // coletor nunca chama nenhum endereço de apostar, editar ou cancelar ordem.

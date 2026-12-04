@@ -4,7 +4,7 @@
 #     e guarda no Gerenciador de Credenciais do Windows;
 #  3. liga os avisos no Telegram (fase 3): pede o token do bot, acha o seu chat quando você manda "oi" ao bot,
 #     manda uma mensagem de teste e guarda token e chat no Gerenciador de Credenciais (só Enter pula);
-#  4. cria a tarefa "GestaoApostas - Coletor Cloudbet" no Agendador de Tarefas: escondida, a cada 15 min
+#  4. cria a tarefa "GestaoApostas - Coletor Cloudbet" no Agendador de Tarefas: escondida, a cada 30 min
 #     e ao entrar no Windows, só enquanto você está logado;
 #  5. roda uma vez e mostra o resultado.
 # Rodar de novo só atualiza os arquivos (as chaves continuam guardadas). Para trocar as chaves da Cloudbet e do app:
@@ -55,23 +55,23 @@ if ($TrocarTelegram -or -not (Read-GestaoSegredo 'telegram')) {
     if (-not (Connect-GestaoTelegram)) { Write-Host '     Avisos no Telegram desligados por enquanto (para ligar: rode de novo com -TrocarTelegram).' }
 } else { Write-Host '     Telegram já estava ligado.' }
 
-Write-Host '4/5  Agendando a coleta a cada 15 minutos...'
+Write-Host '4/5  Agendando a coleta a cada 30 minutos...'
 $usuario = [Security.Principal.WindowsIdentity]::GetCurrent().Name
 $powershell = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
 # conhost --headless: roda sem abrir janela.
 $acao = New-ScheduledTaskAction -Execute (Join-Path $env:WINDIR 'System32\conhost.exe') `
     -Argument "--headless `"$powershell`" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$destRobo\rodar-cloudbet.ps1`""
-$aCada15 = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(15) -RepetitionInterval (New-TimeSpan -Minutes 15)
+$aCada30 = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(30) -RepetitionInterval (New-TimeSpan -Minutes 30)
 $aoEntrar = New-ScheduledTaskTrigger -AtLogOn -User $usuario
 $config = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
     -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -MultipleInstances IgnoreNew
 $quem = New-ScheduledTaskPrincipal -UserId $usuario -LogonType Interactive -RunLevel Limited
 $descricao = 'Gestão de Apostas: lê o histórico e o saldo da Cloudbet, atualiza o app e manda os avisos no Telegram. Registro: %LOCALAPPDATA%\GestaoApostas\cloudbet.log'
 try {
-    Register-ScheduledTask -TaskName $tarefa -Action $acao -Trigger $aCada15, $aoEntrar -Settings $config -Principal $quem -Description $descricao -Force | Out-Null
+    Register-ScheduledTask -TaskName $tarefa -Action $acao -Trigger $aCada30, $aoEntrar -Settings $config -Principal $quem -Description $descricao -Force | Out-Null
 } catch {
-    # Alguns Windows só deixam criar o gatilho "ao entrar" como administrador; a cada 15 min já basta.
-    Register-ScheduledTask -TaskName $tarefa -Action $acao -Trigger $aCada15 -Settings $config -Principal $quem -Description $descricao -Force | Out-Null
+    # Alguns Windows só deixam criar o gatilho "ao entrar" como administrador; a cada 30 min já basta.
+    Register-ScheduledTask -TaskName $tarefa -Action $acao -Trigger $aCada30 -Settings $config -Principal $quem -Description $descricao -Force | Out-Null
 }
 
 Write-Host '5/5  Rodando agora uma vez (a primeira vez lê todo o histórico e pode levar alguns minutos)...'
@@ -91,4 +91,4 @@ if ($linhas -gt $antes) {
     Write-Host '     Ainda rodando. O resultado vai aparecer no registro:' $log
 }
 Write-Host ''
-Write-Host 'Pronto. O coletor roda escondido a cada 15 min enquanto o PC estiver ligado e você logado.'
+Write-Host 'Pronto. O coletor roda escondido a cada 30 min enquanto o PC estiver ligado e você logado.'

@@ -3,7 +3,7 @@
 #  2. pede a chave de API da 4casters (você cola; não aparece na tela) e guarda no Gerenciador de Credenciais do
 #     Windows; o login do app e o Telegram são os mesmos da Cloudbet e da Stake (só pergunta se faltarem);
 #  3. mostra uma SIMULAÇÃO da primeira leitura (nada é gravado) e pergunta se pode gravar;
-#  4. cria a tarefa "GestaoApostas - Coletor 4casters" no Agendador de Tarefas: escondida, a cada 15 min e ao entrar
+#  4. cria a tarefa "GestaoApostas - Coletor 4casters" no Agendador de Tarefas: escondida, a cada 30 min e ao entrar
 #     no Windows, só enquanto você está logado;
 #  5. roda uma vez e mostra o resultado.
 # A chave da 4casters também permitiria apostar (a 4casters não tem chave "só leitura"); o coletor só usa os
@@ -77,22 +77,22 @@ if ($sim -eq 10) {
     Write-Host '     A 4casters já estava sendo lida: a simulação acima é só para conferência.'
 }
 
-Write-Host '4/5  Agendando a coleta a cada 15 minutos...'
+Write-Host '4/5  Agendando a coleta a cada 30 minutos...'
 $usuario = [Security.Principal.WindowsIdentity]::GetCurrent().Name
 # conhost --headless: roda sem abrir janela.
 $acao = New-ScheduledTaskAction -Execute (Join-Path $env:WINDIR 'System32\conhost.exe') `
     -Argument "--headless `"$powershell`" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$rodar`""
-$aCada15 = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(15) -RepetitionInterval (New-TimeSpan -Minutes 15)
+$aCada30 = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(30) -RepetitionInterval (New-TimeSpan -Minutes 30)
 $aoEntrar = New-ScheduledTaskTrigger -AtLogOn -User $usuario
 $config = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
     -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -MultipleInstances IgnoreNew
 $quem = New-ScheduledTaskPrincipal -UserId $usuario -LogonType Interactive -RunLevel Limited
 $descricao = 'Gestão de Apostas: lê as apostas e o saldo da 4casters (só leitura), atualiza o app e manda os avisos no Telegram. Registro: %LOCALAPPDATA%\GestaoApostas\4casters.log'
 try {
-    Register-ScheduledTask -TaskName $tarefa -Action $acao -Trigger $aCada15, $aoEntrar -Settings $config -Principal $quem -Description $descricao -Force | Out-Null
+    Register-ScheduledTask -TaskName $tarefa -Action $acao -Trigger $aCada30, $aoEntrar -Settings $config -Principal $quem -Description $descricao -Force | Out-Null
 } catch {
-    # Alguns Windows só deixam criar o gatilho "ao entrar" como administrador; a cada 15 min já basta.
-    Register-ScheduledTask -TaskName $tarefa -Action $acao -Trigger $aCada15 -Settings $config -Principal $quem -Description $descricao -Force | Out-Null
+    # Alguns Windows só deixam criar o gatilho "ao entrar" como administrador; a cada 30 min já basta.
+    Register-ScheduledTask -TaskName $tarefa -Action $acao -Trigger $aCada30 -Settings $config -Principal $quem -Description $descricao -Force | Out-Null
 }
 
 Write-Host '5/5  Rodando agora uma vez...'
@@ -112,4 +112,4 @@ if ($linhas -gt $antes) {
     Write-Host '     Ainda rodando. O resultado vai aparecer no registro:' $log
 }
 Write-Host ''
-Write-Host 'Pronto. O coletor da 4casters roda escondido a cada 15 min enquanto o PC estiver ligado e você logado.'
+Write-Host 'Pronto. O coletor da 4casters roda escondido a cada 30 min enquanto o PC estiver ligado e você logado.'

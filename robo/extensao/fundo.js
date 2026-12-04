@@ -4,9 +4,12 @@
 // daqui nada vai para as casas nem para a internet.
 //
 // Leitura sozinha (pedido do Lucas, dez/2026): 1 minuto depois de o Chrome abrir, depois a cada 3 horas e todo dia às
-// 22h45 (antes do resumo das 23h no Telegram). Abre as páginas de apostas das casas numa janela minimizada, sem pegar o
-// foco, espera os leitores mandarem o que a página recebeu e fecha a janela. É o próprio Chrome do Lucas, com o login
-// dele, abrindo a página como ele abriria: nenhum robô, nenhum disfarce.
+// 22h45 (antes do resumo das 23h no Telegram). Abre as páginas de apostas das casas, uma de cada vez, na "janela da
+// leitura": uma janelinha só, minimizada, criada quando o Chrome abre e reaproveitada em todas as leituras (para nada
+// piscar na tela; pedido do Lucas, dez/2026). Entre as leituras ela fica parada numa página da extensão (leitura.html).
+// É do tipo popup: o Chrome não a guarda para "continuar de onde parou", e ela fecha sozinha quando o Lucas fecha a
+// última janela normal do Chrome (senão o Chrome não fecharia). É o próprio Chrome do Lucas, com o login dele, abrindo
+// a página como ele abriria: nenhum robô, nenhum disfarce.
 // Além disso, quando o Lucas abre "Minhas apostas" de uma casa, o que a página mostra é lido na hora: na Duel, na Weiss e na Betrebels,
 // pelo que a página recebe; na Stake, pelo HTML quando a página carrega inteira ou, se ele chegou pelo menu do site (a
 // página não recarrega e o HTML não traz as apostas), por uma leitura só da Stake na janela minimizada.
@@ -18,7 +21,8 @@ const A_CADA_MIN = 180;      // leitura sozinha a cada 3 horas
 const HORA_FIXA = [22, 45];  // e todo dia às 22h45 (horário do PC), antes do resumo das 23h
 const FOLGA_MIN = 20;        // ao abrir o Chrome e de 3 em 3 h: pula se uma leitura completa terminou há menos que isso
 const STAKE_FOLGA_MIN = 2;   // Stake aberta pelo menu do site: no máximo uma leitura a cada 2 minutos
-const LIMITE_MIN = 3;        // tempo máximo de uma leitura na janela minimizada; depois disso a janela fecha
+const LIMITE_CASA_MIN = 1.5; // tempo máximo de cada casa na janela da leitura; depois passa para a próxima
+const PAGINA_PARADA = 'leitura.html'; // o que a janela da leitura mostra entre uma leitura e outra
 const ALARMES = ['leitura', 'leitura-abrir', 'leitura-22h45'];
 const sessao = chrome.storage.session;
 const local = chrome.storage.local;
@@ -103,8 +107,11 @@ async function paginaLida(casa, msg, tabId) {
   const c = CASAS[casa];
   const pagina = { pagina: String(msg.pagina || ''), respostas: Array.isArray(msg.respostas) ? msg.respostas : [] };
   const em = Date.now();
-  const { leitura } = await sessao.get('leitura');
-  const auto = !!(leitura && leitura.abas && leitura.abas[tabId]);
+  const { leitura, janelaLeitura } = await sessao.get(['leitura', 'janelaLeitura']);
+  // Aba da janela da leitura: só vale a casa que está sendo lida agora (o resto é sobra da página anterior).
+  const naJanela = !!((leitura && leitura.aba === tabId) || (janelaLeitura && janelaLeitura.aba === tabId));
+  const auto = !!(leitura && leitura.aba === tabId && leitura.atual === casa);
+  if (naJanela && !auto) return;
   const fluxo = ((await sessao.get('fluxos')).fluxos || {})[tabId];
   // Página aberta pelo Lucas sem apostas (ex.: fora da conta): não muda nada nem acende o "!".
   if (!auto && !fluxo && !pagina.respostas.length) return;
@@ -127,42 +134,70 @@ async function paginaLida(casa, msg, tabId) {
       fluxos[tabId] = 'encerradas';
       await sessao.set({ fluxos });
       chrome.tabs.update(tabId, { url: c.encerradas }).catch(() => {});
+      if (auto) chrome.alarms.create('fim-casa', { delayInMinutes: LIMITE_CASA_MIN }); // mais uma página: o prazo recomeça
       return;
     }
     delete fluxos[tabId];
     await sessao.set({ fluxos });
   }
-  if (auto) await emFila(() => terminouAba(tabId));
+  if (auto) await emFila(() => terminouCasa(tabId, casa));
 }
 
 // As casas respondem quase juntas: as mudanças na leitura em andamento passam uma de cada vez.
 let fila = Promise.resolve();
 const emFila = (fn) => (fila = fila.then(fn, fn));
 
-async function terminouAba(tabId) {
+// A casa da vez respondeu: passa para a próxima na mesma aba.
+async function terminouCasa(tabId, casa) {
   const { leitura } = await sessao.get('leitura');
-  if (!leitura || !leitura.abas[tabId]) return;
-  delete leitura.abas[tabId];
-  if (Object.keys(leitura.abas).length) {
-    await sessao.set({ leitura });
-    chrome.tabs.remove(Number(tabId)).catch(() => {});
-    return;
-  }
-  await fecharLeitura(leitura);
+  if (!leitura || leitura.aba !== tabId || leitura.atual !== casa) return;
+  await seguir(leitura);
 }
 
-// Fim da leitura na janela minimizada: fecha a janela; casa que não respondeu fica com o aviso.
-async function fecharLeitura(leitura) {
-  await sessao.remove('leitura');
-  await chrome.alarms.clear('fim-leitura');
+// Próxima casa da fila; sem mais casas, fim da leitura.
+async function seguir(leitura) {
+  if (!leitura.fila.length) return terminarLeitura(leitura);
+  leitura.atual = leitura.fila.shift();
+  leitura.desde = Date.now();
+  await sessao.set({ leitura });
+  await abrirCasa(leitura);
+}
+
+async function abrirCasa(leitura) {
+  const { fluxos = {} } = await sessao.get('fluxos');
+  if (leitura.atual === 'stake') fluxos[leitura.aba] = 'ativas'; // Stake: em aberto e depois encerradas
+  else delete fluxos[leitura.aba];
+  await sessao.set({ fluxos });
+  chrome.alarms.create('fim-casa', { delayInMinutes: LIMITE_CASA_MIN });
+  await chrome.tabs.update(leitura.aba, { url: CASAS[leitura.atual].abrir }).catch(() => {});
+}
+
+// Casa que não respondeu no prazo: fica com o aviso.
+async function semResposta(casas, origem) {
   const em = Date.now();
-  for (const casa of Object.values(leitura.abas || {})) {
-    await sessao.set({ [chave('ultimo', casa)]: { em, pagina: '', auto: true, como: leitura.origem,
+  for (const casa of casas) {
+    await sessao.set({ [chave('ultimo', casa)]: { em, pagina: '', auto: true, como: origem,
       r: { ok: false, erro: `A página da ${CASAS[casa].nome} não respondeu a tempo. Se você não está logado na ${CASAS[casa].nome} neste Chrome, entre uma vez (ela lembra); senão, a próxima leitura tenta de novo.` } } });
   }
-  if ((leitura.casas || TODAS).length === TODAS.length) await local.set({ ultimaLeitura: em });
+}
+
+// Fim da leitura: a janela volta para a página parada (as casas saem da memória) e continua minimizada para a próxima.
+async function terminarLeitura(leitura) {
+  await sessao.remove('leitura');
+  await chrome.alarms.clear('fim-casa');
+  const { fluxos = {} } = await sessao.get('fluxos');
+  delete fluxos[leitura.aba];
+  await sessao.set({ fluxos });
+  if ((leitura.casas || TODAS).length === TODAS.length) await local.set({ ultimaLeitura: Date.now() });
   await atualizarSelo();
-  chrome.windows.remove(leitura.janela).catch(() => {});
+  await chrome.tabs.update(leitura.aba, { url: chrome.runtime.getURL(PAGINA_PARADA) }).catch(() => {});
+  // Chrome sem nenhuma janela normal aberta (ex.: rodando em segundo plano): a janela da leitura não fica sobrando.
+  if (!(await janelasNormais())) await chrome.windows.remove(leitura.janela).catch(() => {});
+}
+
+async function janelasNormais() {
+  const todas = await chrome.windows.getAll({ windowTypes: ['normal'] }).catch(() => []);
+  return todas.length;
 }
 
 // No Windows a janela nasce normal mesmo pedindo minimizada, e minimizar logo em seguida se perde enquanto ela abre:
@@ -176,31 +211,49 @@ async function minimizar(id) {
   }
 }
 
-// Abre as casas numa janela minimizada e sem foco (o Lucas continua no que estava fazendo).
-let abrindo = false; // dois pedidos no mesmo instante (ex.: dois cliques) abrem uma janela só
+// A janela da leitura: a que já existe ou, se o Lucas a fechou (ou o Chrome acabou de abrir), uma nova. Só a criação
+// pode aparecer por um instante; depois ela é só reaproveitada.
+let criando = null; // Chrome abrindo e extensão instalada ao mesmo tempo: uma janela só
+function janelaDaLeitura() {
+  if (!criando) criando = acharOuCriarJanela().finally(() => { criando = null; });
+  return criando;
+}
+async function acharOuCriarJanela() {
+  const { janelaLeitura } = await sessao.get('janelaLeitura');
+  if (janelaLeitura && await chrome.windows.get(janelaLeitura.id).catch(() => null)) return janelaLeitura;
+  const w = await chrome.windows.create({ url: chrome.runtime.getURL(PAGINA_PARADA), type: 'popup', focused: false, state: 'minimized' });
+  const nova = { id: w.id, aba: w.tabs[0].id };
+  await sessao.set({ janelaLeitura: nova });
+  minimizar(w.id);
+  return nova;
+}
+
+// Lê as casas, uma de cada vez, na janela da leitura (o Lucas continua no que estava fazendo).
+let abrindo = false; // dois pedidos no mesmo instante (ex.: dois cliques) começam uma leitura só
 async function lerCasas(casas, origem) {
   if (abrindo) return { ok: false, erro: 'Já estou lendo as casas: espere um minuto.' };
   abrindo = true;
   try {
     const { leitura } = await sessao.get('leitura');
     if (leitura) {
-      if (Date.now() - leitura.inicio < LIMITE_MIN * 60000) return { ok: false, erro: 'Já estou lendo as casas: espere um minuto.' };
-      await emFila(() => fecharLeitura(leitura));
+      if (Date.now() - leitura.desde < (LIMITE_CASA_MIN + 0.5) * 60000) return { ok: false, erro: 'Já estou lendo as casas: espere um minuto.' };
+      await emFila(() => terminarLeitura(leitura)); // leitura velha que ficou para trás (o Chrome dormiu no meio)
     }
-    const janela = await chrome.windows.create({ url: casas.map((c) => CASAS[c].abrir), focused: false, state: 'minimized' });
-    minimizar(janela.id);
-    const abas = {};
-    const { fluxos = {} } = await sessao.get('fluxos');
-    (janela.tabs || []).forEach((t, i) => {
-      abas[t.id] = casas[i];
-      if (casas[i] === 'stake') fluxos[t.id] = 'ativas';
-    });
-    await sessao.set({ leitura: { janela: janela.id, abas, casas, inicio: Date.now(), origem }, fluxos });
-    chrome.alarms.create('fim-leitura', { delayInMinutes: LIMITE_MIN });
+    const j = await janelaDaLeitura();
+    const nova = { janela: j.id, aba: j.aba, casas, atual: casas[0], fila: casas.slice(1), inicio: Date.now(), desde: Date.now(), origem };
+    await sessao.set({ leitura: nova });
+    await abrirCasa(nova);
     return { ok: true };
   } finally {
     abrindo = false;
   }
+}
+
+// Chrome acabou de abrir: a janela da leitura nasce junto com as janelas dele (se aparecer, é nessa hora), e não no
+// meio do trabalho do Lucas. Chrome em segundo plano, sem janela nenhuma: fica para a primeira leitura.
+async function prepararJanela() {
+  const { auto = true } = await local.get('auto');
+  if (auto && (await janelasNormais())) await janelaDaLeitura();
 }
 
 // Leitura sozinha. Ao abrir o Chrome e de 3 em 3 h, pula se acabou de haver uma leitura completa; às 22h45, lê sempre.
@@ -331,14 +384,34 @@ chrome.alarms.onAlarm.addListener((a) => {
   else if (a.name === 'leitura-22h45') {
     chrome.alarms.create('leitura-22h45', { when: proximaHoraFixa(Date.now() + 60000) }); // amanhã
     lerSozinha('22h45');
-  } else if (a.name === 'fim-leitura') emFila(async () => { const { leitura } = await sessao.get('leitura'); if (leitura) await fecharLeitura(leitura); });
+  } else if (a.name === 'fim-casa') {
+    emFila(async () => {
+      const { leitura } = await sessao.get('leitura');
+      if (!leitura) return;
+      await semResposta([leitura.atual], leitura.origem);
+      await atualizarSelo();
+      await seguir(leitura);
+    });
+  }
 });
-// O Lucas fechou a janela da leitura: esquece a leitura.
 chrome.windows.onRemoved.addListener((id) => emFila(async () => {
-  const { leitura } = await sessao.get('leitura');
-  if (leitura && leitura.janela === id) { await sessao.remove('leitura'); await chrome.alarms.clear('fim-leitura'); }
+  const { leitura, janelaLeitura } = await sessao.get(['leitura', 'janelaLeitura']);
+  // O Lucas fechou a janela da leitura: esquece a janela e a leitura (a próxima leitura cria outra).
+  if (janelaLeitura && janelaLeitura.id === id) {
+    await sessao.remove(['janelaLeitura', 'leitura']);
+    await chrome.alarms.clear('fim-casa');
+    return;
+  }
+  // Fechou a última janela normal: fecha a janela da leitura também, para o Chrome poder fechar.
+  if (janelaLeitura && !(await janelasNormais())) {
+    if (leitura) await sessao.remove('leitura');
+    await chrome.alarms.clear('fim-casa');
+    await sessao.remove('janelaLeitura');
+    await chrome.windows.remove(janelaLeitura.id).catch(() => {});
+  }
 }));
 // Ao abrir o Chrome e ao instalar/atualizar a extensão: lê em 1 minuto; depois de 3 em 3 h e às 22h45.
-chrome.runtime.onInstalled.addListener(() => agendar(true));
-chrome.runtime.onStartup.addListener(() => agendar(true));
+chrome.runtime.onInstalled.addListener(() => { agendar(true); prepararJanela(); });
+chrome.runtime.onStartup.addListener(() => { agendar(true); prepararJanela(); });
+chrome.alarms.clear('fim-leitura'); // alarme da versão 1.5 (uma janela nova por leitura)
 agendar(false);

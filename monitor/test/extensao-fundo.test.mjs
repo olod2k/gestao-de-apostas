@@ -1,6 +1,6 @@
-// Leitura automática da extensão (robo/extensao/fundo.js) com um Chrome falso: alarme a cada 30 minutos, janela
-// minimizada com as três casas, cada aba fecha quando a casa responde, a janela fecha no fim, aviso de "sem login",
-// casa que não responde a tempo, e o que a janelinha da extensão recebe. Nada de rede: o programa do PC é falso.
+// Leitura automática da extensão (robo/extensao/fundo.js) com um Chrome falso: alarmes, uma única janela da leitura
+// (popup minimizada, reaproveitada), as casas uma de cada vez na mesma aba, aviso de "sem login", casa que não responde
+// a tempo, e o que a janelinha da extensão recebe. Nada de rede: o programa do PC é falso.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -29,9 +29,13 @@ function armazem() {
   };
 }
 
-function chromeFalso({ programa } = {}) {
+const PARADA = `chrome-extension://${ID}/leitura.html`;
+const STAKE = 'https://stake.com/pt/my-bets/sports', DUEL = 'https://duel.com/sports?bt-path=%2Fbets#ler-apostas',
+  WEISS = 'https://weiss.bet/pt-br/sport/betHistory#ler-apostas', BETREBELS = 'https://www.betrebels.com/sports?page=betHistory#ler-apostas';
+
+function chromeFalso({ programa, normais = 1 } = {}) {
   const r = {
-    alarmes: {}, janelas: [], janelasMudadas: [], abasFechadas: [], janelasFechadas: [], abasMudadas: [], abasNovas: [], nativas: [], selo: '',
+    alarmes: {}, janelas: [], janelasMudadas: [], abasFechadas: [], janelasFechadas: [], abasMudadas: [], abasNovas: [], nativas: [], selo: '', normais,
     sessao: armazem(), local: armazem(), ev: { msg: evento(), alarme: evento(), janelaFechada: evento(), instalou: evento(), abriu: evento() },
   };
   let proximoId = 100;
@@ -45,11 +49,12 @@ function chromeFalso({ programa } = {}) {
     },
     windows: {
       create: async (o) => {
-        const j = { id: proximoId++, state: 'normal', tabs: o.url.map(() => ({ id: proximoId++ })), o: structuredClone(o) };
+        const j = { id: proximoId++, state: 'normal', tabs: [].concat(o.url).map(() => ({ id: proximoId++ })), o: structuredClone(o) };
         r.janelas.push(j);
         return structuredClone(j);
       },
       remove: async (id) => { r.janelasFechadas.push(id); },
+      getAll: async (o) => (o && o.windowTypes && o.windowTypes.join() === 'normal' ? Array.from({ length: r.normais }, (x, i) => ({ id: i + 1 })) : []),
       update: async (id, o) => { r.janelasMudadas.push([id, o.state]); r.janelas.find((j) => j.id === id).state = o.state; },
       get: async (id) => { const j = r.janelas.find((x) => x.id === id && !r.janelasFechadas.includes(id)); if (!j) throw new Error('No window'); return { id, state: j.state }; },
       onRemoved: r.ev.janelaFechada,
@@ -71,6 +76,8 @@ function chromeFalso({ programa } = {}) {
   return r;
 }
 
+// Endereço que a aba recebeu por último.
+const urlDe = (r, aba) => (r.abasMudadas.filter(([id]) => id === aba).at(-1) || [])[1];
 const esperar = async () => { for (let i = 0; i < 30; i++) await new Promise((ok) => setImmediate(ok)); };
 // Mensagem de um leitor rodando na página da casa, na aba "aba".
 function daPagina(r, aba, url, msg) {
@@ -130,7 +137,8 @@ test('fundo: ao abrir o Chrome e de 3 em 3 h pula se acabou de ler tudo; às 22h
   r.ev.alarme.disparar({ name: 'leitura-22h45' });
   await esperar();
   assert.equal(r.janelas.length, 1);
-  assert.deepEqual(r.janelas[0].o, { url: ['https://stake.com/pt/my-bets/sports', 'https://duel.com/sports?bt-path=%2Fbets#ler-apostas', 'https://weiss.bet/pt-br/sport/betHistory#ler-apostas', 'https://www.betrebels.com/sports?page=betHistory#ler-apostas'], focused: false, state: 'minimized' });
+  assert.deepEqual(r.janelas[0].o, { url: PARADA, type: 'popup', focused: false, state: 'minimized' });
+  assert.equal(urlDe(r, r.janelas[0].tabs[0].id), STAKE, 'começa pela Stake');
   const amanha = r.alarmes['leitura-22h45'].scheduledTime;
   assert.equal(amanha, as22h45(Date.now() + 60000), 'próxima: 22h45 depois desta');
   assert.ok(amanha - Date.now() > 60000);
@@ -183,15 +191,16 @@ test('fundo: Stake aberta pelo menu do site — lê só a Stake na janela minimi
   await esperar();
   assert.equal(r.janelas.length, 1, 'dois avisos juntos: uma leitura');
   const j = r.janelas[0];
-  assert.deepEqual(j.o, { url: ['https://stake.com/pt/my-bets/sports'], focused: false, state: 'minimized' });
-  assert.deepEqual(r.abasMudadas, [], 'a aba do Lucas (9) não é tocada');
+  assert.deepEqual(j.o, { url: PARADA, type: 'popup', focused: false, state: 'minimized' });
   const aba = j.tabs[0].id;
+  assert.deepEqual(r.abasMudadas, [[aba, STAKE]], 'a aba do Lucas (9) não é tocada');
   daPagina(r, aba, 'https://stake.com/pt/my-bets/sports', { tipo: 'stake-pagina', pagina: '/pt/my-bets/sports', respostas: [{ a: 1 }] });
   await esperar();
-  assert.deepEqual(r.abasMudadas, [[aba, 'https://stake.com/pt/my-bets/sports/settled']]);
+  assert.equal(urlDe(r, aba), 'https://stake.com/pt/my-bets/sports/settled');
   daPagina(r, aba, 'https://stake.com/pt/my-bets/sports/settled', { tipo: 'stake-pagina', pagina: '/pt/my-bets/sports/settled', respostas: [{ b: 1 }] });
   await esperar();
-  assert.deepEqual(r.janelasFechadas, [j.id]);
+  assert.equal(urlDe(r, aba), PARADA, 'a janela volta para a página parada');
+  assert.deepEqual(r.janelasFechadas, [], 'e continua aberta (minimizada) para a próxima');
   const e = await doPopup(r, 'estado');
   assert.equal(e.casas.stake.ultimo.como, 'pagina');
   assert.equal(e.auto.ultima, null, 'não conta como leitura completa');
@@ -199,65 +208,67 @@ test('fundo: Stake aberta pelo menu do site — lê só a Stake na janela minimi
   r.ev.msg.disparar({ tipo: 'stake-abriu' }, { id: ID, tab: { id: 9 }, frameId: 0, url: 'https://stake.com/pt/my-bets/sports' }, () => {});
   await esperar();
   assert.equal(r.janelas.length, 1);
-  // 3 minutos depois: lê
+  // 3 minutos depois: lê, na mesma janela
   await r.sessao.set({ stakePagina: Date.now() - 3 * 60000 });
   r.ev.msg.disparar({ tipo: 'stake-abriu' }, { id: ID, tab: { id: 9 }, frameId: 0, url: 'https://stake.com/pt/my-bets/sports' }, () => {});
   await esperar();
-  assert.equal(r.janelas.length, 2);
+  assert.equal(r.janelas.length, 1, 'janela reaproveitada');
+  assert.equal(urlDe(r, aba), STAKE);
 });
 
-test('fundo: leitura sozinha abre as três casas numa janela minimizada, fecha cada aba e depois a janela', async () => {
+test('fundo: leitura sozinha lê as casas uma de cada vez na janela da leitura, que fica aberta e minimizada', async () => {
   const r = chromeFalso({ programa: (m) => (m.casa === 'stake' && !m.confirmar ? { ok: true, ensaio: true, plano: [], lidas: 2 } : { ok: true, lidas: 3, novas: 1 }) });
   await esperar();
   r.ev.alarme.disparar({ name: 'leitura' });
   await esperar();
   assert.equal(r.janelas.length, 1);
   const j = r.janelas[0];
-  assert.deepEqual(j.o, {
-    url: ['https://stake.com/pt/my-bets/sports', 'https://duel.com/sports?bt-path=%2Fbets#ler-apostas', 'https://weiss.bet/pt-br/sport/betHistory#ler-apostas', 'https://www.betrebels.com/sports?page=betHistory#ler-apostas'],
-    focused: false, state: 'minimized',
-  }, 'só as páginas de apostas, sem tirar o Lucas do que ele está fazendo');
+  assert.deepEqual(j.o, { url: PARADA, type: 'popup', focused: false, state: 'minimized' }, 'janelinha sem pegar o foco');
   assert.deepEqual(r.janelasMudadas, [[j.id, 'minimized']], 'nasceu normal: minimiza de novo');
-  assert.ok(r.alarmes['fim-leitura'], 'limite de 3 minutos');
-  const [stake, duel, weiss] = j.tabs.map((t) => t.id);
+  const aba = j.tabs[0].id;
+  assert.deepEqual(r.abasMudadas, [[aba, STAKE]], 'uma casa por vez, na mesma aba');
+  assert.ok(r.alarmes['fim-casa'], 'prazo da casa');
   assert.equal((await doPopup(r, 'estado')).auto.lendo, true);
   assert.equal((await doPopup(r, 'tudo')).ok, false, 'uma leitura por vez');
 
   // Stake: em aberto e depois a mesma aba vai para as encerradas
-  daPagina(r, stake, 'https://stake.com/pt/my-bets/sports', { tipo: 'stake-pagina', pagina: '/pt/my-bets/sports', respostas: [{ a: 1 }] });
+  daPagina(r, aba, 'https://stake.com/pt/my-bets/sports', { tipo: 'stake-pagina', pagina: '/pt/my-bets/sports', respostas: [{ a: 1 }] });
   await esperar();
-  assert.deepEqual(r.abasMudadas, [[stake, 'https://stake.com/pt/my-bets/sports/settled']]);
-  assert.deepEqual(r.abasFechadas, []);
-  daPagina(r, stake, 'https://stake.com/pt/my-bets/sports/settled', { tipo: 'stake-pagina', pagina: '/pt/my-bets/sports/settled', respostas: [{ b: 1 }] });
+  assert.equal(urlDe(r, aba), 'https://stake.com/pt/my-bets/sports/settled');
+  daPagina(r, aba, 'https://stake.com/pt/my-bets/sports/settled', { tipo: 'stake-pagina', pagina: '/pt/my-bets/sports/settled', respostas: [{ b: 1 }] });
   await esperar();
-  assert.deepEqual(r.abasFechadas, [stake]);
+  assert.equal(urlDe(r, aba), DUEL, 'Stake lida: vai para a Duel');
   assert.equal(r.nativas.length, 2);
   assert.deepEqual(r.nativas[1].paginas.map((p) => p.pagina), ['/pt/my-bets/sports', '/pt/my-bets/sports/settled'], 'simulação junta as duas páginas');
 
-  // Duel sem login: não chama o programa, avisa e fecha a aba
-  daPagina(r, duel, 'https://duel.com/sports?bt-path=%2Fbets#ler-apostas', { tipo: 'duel-pagina', pagina: 'duel:abertas', respostas: [], semLogin: true, diag: { motivo: 'sem-login' } });
+  // sobra da Stake chegando depois: ignorada (a casa da vez é a Duel)
+  daPagina(r, aba, 'https://stake.com/pt/my-bets/sports/settled', { tipo: 'stake-pagina', pagina: '/pt/my-bets/sports/settled', respostas: [{ b: 2 }] });
   await esperar();
   assert.equal(r.nativas.length, 2);
-  assert.deepEqual(r.abasFechadas, [stake, duel]);
-  assert.deepEqual(r.janelasFechadas, []);
+  assert.equal(urlDe(r, aba), DUEL);
+
+  // Duel sem login: não chama o programa, avisa e segue
+  daPagina(r, aba, 'https://duel.com/sports?bt-path=%2Fbets#ler-apostas', { tipo: 'duel-pagina', pagina: 'duel:abertas', respostas: [], semLogin: true, diag: { motivo: 'sem-login' } });
+  await esperar();
+  assert.equal(r.nativas.length, 2);
+  assert.equal(urlDe(r, aba), WEISS);
 
   // mensagem de outro site ou de outra extensão: ignorada
-  daPagina(r, weiss, 'https://evil.example.com/', { tipo: 'weiss-pagina', pagina: 'weiss:abertas', respostas: [{ x: 1 }] });
-  r.ev.msg.disparar({ tipo: 'weiss-pagina', pagina: 'weiss:abertas', respostas: [{ x: 1 }] }, { id: 'outra', tab: { id: weiss }, frameId: 0, url: 'https://weiss.bet/' }, () => {});
+  daPagina(r, aba, 'https://evil.example.com/', { tipo: 'weiss-pagina', pagina: 'weiss:abertas', respostas: [{ x: 1 }] });
+  r.ev.msg.disparar({ tipo: 'weiss-pagina', pagina: 'weiss:abertas', respostas: [{ x: 1 }] }, { id: 'outra', tab: { id: aba }, frameId: 0, url: 'https://weiss.bet/' }, () => {});
   await esperar();
   assert.equal(r.nativas.length, 2);
 
-  // Betrebels (mesmo leitor da Weiss, endereço www) responde; depois a Weiss, por último: a janela fecha
-  const betrebels = j.tabs[3].id;
-  daPagina(r, betrebels, 'https://www.betrebels.com/sports?page=betHistory#ler-apostas', { tipo: 'betrebels-pagina', pagina: 'betrebels:processadas', respostas: [{ d: 1 }] });
+  daPagina(r, aba, 'https://weiss.bet/pt-br/sport/betHistory#ler-apostas', { tipo: 'weiss-pagina', pagina: 'weiss:processadas', respostas: [{ c: 1 }] });
   await esperar();
-  assert.equal(r.nativas.at(-1).casa, 'betrebels');
-  assert.deepEqual(r.janelasFechadas, []);
-  daPagina(r, weiss,'https://weiss.bet/pt-br/sport/betHistory#ler-apostas', { tipo: 'weiss-pagina', pagina: 'weiss:processadas', respostas: [{ c: 1 }] });
+  assert.equal(urlDe(r, aba), BETREBELS);
+  daPagina(r, aba, 'https://www.betrebels.com/sports?page=betHistory#ler-apostas', { tipo: 'betrebels-pagina', pagina: 'betrebels:processadas', respostas: [{ d: 1 }] });
   await esperar();
-  assert.deepEqual(r.nativas.map((m) => [m.casa, m.confirmar]), [['stake', false], ['stake', false], ['betrebels', false], ['weiss', false]]);
-  assert.deepEqual(r.janelasFechadas, [j.id]);
-  assert.equal(r.alarmes['fim-leitura'], undefined);
+  assert.deepEqual(r.nativas.map((m) => [m.casa, m.confirmar]), [['stake', false], ['stake', false], ['weiss', false], ['betrebels', false]]);
+  assert.equal(urlDe(r, aba), PARADA, 'fim: página parada');
+  assert.deepEqual(r.janelasFechadas, [], 'a janela fica aberta e minimizada');
+  assert.deepEqual(r.abasFechadas, []);
+  assert.equal(r.alarmes['fim-casa'], undefined);
   assert.equal(r.selo, '?', 'simulação da Stake esperando confirmação');
 
   const e = await doPopup(r, 'estado');
@@ -270,6 +281,14 @@ test('fundo: leitura sozinha abre as três casas numa janela minimizada, fecha c
   assert.match(e.casas.duel.ultimo.r.erro, /não está logado na Duel/);
   assert.equal(e.casas.weiss.ultimo.r.novas, 1);
 
+  // próxima leitura: mesma janela, nada novo na tela
+  const antes = r.abasMudadas.length;
+  await doPopup(r, 'tudo');
+  await esperar();
+  assert.equal(r.janelas.length, 1, 'janela reaproveitada');
+  assert.deepEqual(r.abasMudadas.slice(antes), [[aba, STAKE]]);
+  assert.deepEqual(r.janelasMudadas, [[j.id, 'minimized']], 'ninguém mexe no tamanho da janela');
+
   // o Lucas confirma a simulação da Stake: grava com as páginas guardadas e o selo volta ao normal
   const g = await doPopup(r, 'gravar', { casa: 'stake' });
   assert.equal(g.ok, true);
@@ -279,29 +298,82 @@ test('fundo: leitura sozinha abre as três casas numa janela minimizada, fecha c
   assert.notEqual(r.selo, '?');
 });
 
-test('fundo: casa que não responde em 3 minutos fica com o aviso e a janela fecha; janela fechada pelo Lucas é esquecida', async () => {
+test('fundo: casa que não responde no prazo fica com o aviso e a leitura segue; janela fechada pelo Lucas é recriada', async () => {
   const r = chromeFalso();
   await esperar();
   assert.deepEqual(await doPopup(r, 'tudo'), { ok: true });
-  const j = r.janelas[0];
-  daPagina(r, j.tabs[1].id, 'https://duel.com/sports', { tipo: 'duel-pagina', pagina: 'duel:todas', respostas: [{ d: 1 }] });
+  const j = r.janelas[0], aba = j.tabs[0].id;
+  r.ev.alarme.disparar({ name: 'fim-casa' }); // Stake não respondeu
   await esperar();
-  r.ev.alarme.disparar({ name: 'fim-leitura' });
+  assert.equal(urlDe(r, aba), DUEL);
+  daPagina(r, aba, 'https://duel.com/sports', { tipo: 'duel-pagina', pagina: 'duel:todas', respostas: [{ d: 1 }] });
   await esperar();
-  assert.deepEqual(r.janelasFechadas, [j.id]);
+  r.ev.alarme.disparar({ name: 'fim-casa' }); // Weiss
+  await esperar();
+  r.ev.alarme.disparar({ name: 'fim-casa' }); // Betrebels
+  await esperar();
+  assert.equal(urlDe(r, aba), PARADA);
+  assert.deepEqual(r.janelasFechadas, []);
   const e = await doPopup(r, 'estado');
   assert.match(e.casas.stake.ultimo.r.erro, /não respondeu a tempo/);
   assert.match(e.casas.weiss.ultimo.r.erro, /não respondeu a tempo/);
+  assert.match(e.casas.betrebels.ultimo.r.erro, /não respondeu a tempo/);
   assert.equal(e.casas.duel.ultimo.r.ok, true);
+  assert.equal(e.auto.lendo, false);
   assert.equal(r.selo, '!');
 
-  // nova leitura; o Lucas fecha a janela no meio: a próxima pode começar na hora
+  // nova leitura; o Lucas fecha a janela da leitura no meio: a próxima pode começar na hora, numa janela nova
   await doPopup(r, 'tudo');
-  r.ev.janelaFechada.disparar(r.janelas[1].id);
+  r.ev.janelaFechada.disparar(j.id);
   await esperar();
   assert.equal((await doPopup(r, 'estado')).auto.lendo, false);
   assert.deepEqual(await doPopup(r, 'tudo'), { ok: true });
-  assert.equal(r.janelas.length, 3);
+  assert.equal(r.janelas.length, 2);
+});
+
+test('fundo: janela da leitura nasce quando o Chrome abre e fecha junto com a última janela normal', async () => {
+  const r = chromeFalso();
+  await esperar();
+  assert.equal(r.janelas.length, 0, 'o fundo só acordou: não abre janela');
+  r.ev.abriu.disparar();
+  r.ev.instalou.disparar(); // os dois ao mesmo tempo: uma janela só
+  await esperar();
+  assert.equal(r.janelas.length, 1);
+  const j = r.janelas[0];
+  assert.equal(j.o.type, 'popup');
+  // a leitura de 1 minuto usa a mesma janela
+  r.ev.alarme.disparar({ name: 'leitura-abrir' });
+  await esperar();
+  assert.equal(r.janelas.length, 1);
+  assert.equal(urlDe(r, j.tabs[0].id), STAKE);
+
+  // outra janela normal fechada, ainda sobra uma: nada muda
+  r.ev.janelaFechada.disparar(999);
+  await esperar();
+  assert.deepEqual(r.janelasFechadas, []);
+  // o Lucas fechou a última janela normal: a da leitura fecha também (o Chrome pode fechar)
+  r.normais = 0;
+  r.ev.janelaFechada.disparar(1);
+  await esperar();
+  assert.deepEqual(r.janelasFechadas, [j.id]);
+  assert.equal((await doPopup(r, 'estado')).auto.lendo, false);
+
+  // Chrome em segundo plano, sem janela: não cria a janela ao abrir; a leitura cria e, no fim, fecha
+  const r2 = chromeFalso({ normais: 0 });
+  r2.ev.abriu.disparar();
+  await esperar();
+  assert.equal(r2.janelas.length, 0);
+  await doPopup(r2, 'tudo');
+  await esperar();
+  for (let i = 0; i < 4; i++) { r2.ev.alarme.disparar({ name: 'fim-casa' }); await esperar(); }
+  assert.deepEqual(r2.janelasFechadas, [r2.janelas[0].id]);
+
+  // leitura sozinha desligada: não cria a janela ao abrir
+  const r3 = chromeFalso();
+  await r3.local.set({ auto: false });
+  r3.ev.abriu.disparar();
+  await esperar();
+  assert.equal(r3.janelas.length, 0);
 });
 
 test('fundo: abrir à mão (botão de uma casa) não entra na leitura sozinha e não fecha a aba', async () => {

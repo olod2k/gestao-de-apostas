@@ -163,6 +163,85 @@ test('leitor: resultado pelo retorno real (red, devolvida, meio green/red, cance
   assert.deepEqual(r('rejectedOddsChanged', 0), { recusada: true });
 });
 
+test('leitor: boost de odd (customPrices) e aposta retirada pela casa — caso real de 30/nov/2026', () => {
+  const den = fixture('Detroit Pistons', 'Denver Nuggets', { tournament: { name: 'NBA', category: { sport: { name: 'Basquete' } } } });
+  const hou = fixture('Houston Rockets', 'LA Lakers', { tournament: { name: 'NBA', category: { sport: { name: 'Basquete' } } } });
+  const boost = (de, para) => [{ __typename: 'SportBetCustomPrice', customOdds: para, originalOdds: de, type: 'boost', promotion: { name: 'Boost' } }];
+  const r = lerApostasStake([{ sportBetList: [
+    // Denver com boost 2,50 → 3,25: a casa retirou a aposta e devolveu a stake
+    encerrada(sportBet({ bet: { iid: 'sport:703084459' }, amount: 111, status: 'cashout', payout: 111, potentialMultiplier: 2.5,
+      cashouts: [{ cashoutAmount: 111 }], customPrices: boost(2.5, 3.25), outcomes: [perna(den, 'Vencedor', 'Denver Nuggets', 2.5)] })),
+    // Denver de novo com o boost: red
+    encerrada(sportBet({ bet: { iid: 'sport:703084822' }, amount: 111, status: 'settled', payout: 0, potentialMultiplier: 2.5,
+      customPrices: boost(2.5, 3.25), outcomes: [perna(den, 'Vencedor', 'Denver Nuggets', 2.5)] })),
+    // Houston com boost 1,46 → 1,90: green pago a 1,90
+    encerrada(sportBet({ bet: { iid: 'sport:703085201' }, amount: 111, status: 'settled', payout: 210.9, potentialMultiplier: 1.46,
+      customPrices: boost(1.46, 1.9), outcomes: [perna(hou, 'Vencedor', 'Houston Rockets', 1.46)] })),
+    // green que pagou acima da odd sem customPrices (boost que a lista não trouxe): green com a odd paga, para conferir
+    encerrada(sportBet({ bet: { iid: 'sport:704238030' }, amount: 100, status: 'settled', payout: 162, potentialMultiplier: 1.35 })),
+  ] }]);
+  const [ret, red, green, semLista] = ['sport-703084459', 'sport-703084822', 'sport-703085201', 'sport-704238030'].map((id) => r.bets.find((b) => b.extId === id));
+  assert.equal(ret.status, 'void', 'retirada pela casa = devolvida');
+  assert.equal(ret.payout, 111);
+  assert.equal(ret.odd, 3.25);
+  assert.equal(ret.oddExata, undefined, 'devolvida fica com a odd que o Lucas escreveu');
+  assert.equal(ret.review, undefined);
+  assert.equal(red.status, 'loss');
+  assert.equal(red.odd, 3.25);
+  assert.equal(red.oddOriginal, 2.5);
+  assert.equal(red.oddExata, true);
+  assert.equal(green.status, 'win');
+  assert.equal(green.odd, 1.9);
+  assert.equal(green.review, undefined, 'green com boost não é cashout nem fica para conferir');
+  assert.equal(semLista.status, 'win');
+  assert.ok(Math.abs(semLista.odd - 1.62) < 1e-9);
+  assert.equal(semLista.review, true);
+  // retirada com o motivo da casa, mesmo com valor diferente da stake
+  assert.deepEqual(resultado({ status: 'cashout', amount: 50, payout: 50, odd: 2, retiradas: [] }), { status: 'void', payout: 50 });
+  assert.deepEqual(resultado({ status: 'cashout', amount: 50, payout: 0, odd: 2, voidReason: 'boostWithdrawn' }), { status: 'void', payout: 50 });
+  // boost numa perna da múltipla: só aquela perna muda
+  const fla = fixture('Flamengo', 'Palmeiras'), rm = fixture('Real Madrid', 'Barcelona');
+  const m = lerApostasStake([{ activeSportBets: [sportBet({ bet: { iid: 'sport:9' }, status: 'confirmed', payout: 0, potentialMultiplier: 4,
+    customPrices: boost(2, 2.5), outcomes: [perna(fla, 'Resultado Final', 'Flamengo', 2), perna(rm, 'Resultado Final', 'Real Madrid', 2)] })] }]).bets[0];
+  assert.equal(m.odd, 5);
+});
+
+test('casamento com boost: as fichas cs_ do Lucas (odd com boost, retirada com odd 1) recebem o extId, sem duplicar', async () => {
+  const den = { date: '2026-11-30', team1: 'Detroit Pistons', team2: 'Denver Nuggets', teams: 'Detroit Pistons x Denver Nuggets', stake: 111 };
+  const st = memStore({ bets: [
+    imp('cs_1000wt', Object.assign({}, den, { market: 'Denver Nuggets vencedor · aposta retirada pela casa', odd: 1, result: 'void', profit: 0 })),
+    imp('cs_2iv8yc', Object.assign({}, den, { market: 'Denver Nuggets vencedor · boost 2.50→3.25', odd: 3.25, result: 'loss', profit: -111 })),
+    imp('cs_d4e5fa', { date: '2026-11-30', team1: 'Houston Rockets', team2: 'Los Angeles Lakers', teams: 'Houston Rockets x Los Angeles Lakers', odd: 1.9, stake: 111, result: 'win', profit: 99.9 }),
+    imp('cs_outra', { date: '2026-11-30', team1: 'Houston Rockets', team2: 'Los Angeles Lakers', teams: 'Houston Rockets x Los Angeles Lakers', odd: 1.46, stake: 30, result: 'loss', profit: -30 }),
+  ] });
+  const t = Date.parse('2026-12-01T00:00:06Z');
+  const base = { currency: 'BRL', stake: 111, sport: 'Basquete' };
+  const n = await rodar(st, [
+    Object.assign({}, base, { extId: 'sport-703084459', placedAt: t, event: 'Detroit Pistons x Denver Nuggets', market: 'Vencedor: Denver Nuggets', odd: 3.25, oddOriginal: 2.5, payout: 111, status: 'void' }),
+    Object.assign({}, base, { extId: 'sport-703084822', placedAt: t + 34000, event: 'Detroit Pistons x Denver Nuggets', market: 'Vencedor: Denver Nuggets', odd: 3.25, oddOriginal: 2.5, oddExata: true, payout: 0, status: 'loss' }),
+    Object.assign({}, base, { extId: 'sport-703085201', placedAt: t + 75000, event: 'Houston Rockets x LA Lakers', market: 'Vencedor: Houston Rockets', odd: 1.9, oddOriginal: 1.46, oddExata: true, payout: 210.9, status: 'win' }),
+  ], { now: t + 86400000 });
+  assert.equal(n.novas, 0, 'nenhuma ficha duplicada');
+  assert.equal(n.casadas, 3);
+  assert.equal(st.db.bets.size, 4);
+  const b = (id) => st.db.bets.get(id);
+  assert.equal(b('cs_1000wt').extId, 'sport-703084459', 'a retirada vai para a ficha devolvida, não para a do red');
+  assert.equal(b('cs_1000wt').odd, 1);
+  assert.equal(b('cs_1000wt').result, 'void');
+  assert.equal(b('cs_2iv8yc').extId, 'sport-703084822');
+  assert.equal(b('cs_2iv8yc').profit, -111);
+  assert.equal(b('cs_d4e5fa').extId, 'sport-703085201');
+  assert.equal(b('cs_d4e5fa').odd, 1.9);
+  assert.equal(b('cs_d4e5fa').profit, 99.9);
+  assert.equal(b('cs_outra').extId, undefined);
+
+  // ficha do Lucas com a odd de antes do boost: casa e fica com a odd do boost (lucro certo)
+  const st2 = memStore({ bets: [imp('cs_h', { date: '2026-11-30', team1: 'Houston Rockets', team2: 'Los Angeles Lakers', teams: 'Houston Rockets x Los Angeles Lakers', odd: 1.46, stake: 111, result: 'pendente', profit: 0 })] });
+  await rodar(st2, [Object.assign({}, base, { extId: 'sport-703085201', placedAt: t + 75000, event: 'Houston Rockets x LA Lakers', odd: 1.9, oddOriginal: 1.46, oddExata: true, payout: 210.9, status: 'win' })], { now: t + 86400000 });
+  assert.equal(st2.db.bets.get('cs_h').odd, 1.9);
+  assert.equal(st2.db.bets.get('cs_h').profit, 99.9);
+});
+
 test('leitor: múltipla, criar aposta no mesmo jogo, jogador (Swish), múltipla cruzada e turfe', () => {
   const fla = fixture('Flamengo', 'Palmeiras'), real = fixture('Real Madrid', 'Barcelona', { tournament: { name: 'LaLiga', category: { sport: { name: 'Futebol' } } } });
   const multipla = sportBet({ bet: { iid: 'sport:2' }, potentialMultiplier: 4.2, payout: 0,

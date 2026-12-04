@@ -304,7 +304,7 @@ test('login caído: aviso no Telegram no máximo uma vez por dia e casa; falha d
   const deps = (now) => ({ telegram: tg, segredos: () => ({ TELEGRAM_BOT_TOKEN: 't', TELEGRAM_CHAT_ID: '1' }), now });
   const dia1 = Date.parse('2026-12-03T15:00:00Z'), dia2 = Date.parse('2026-12-04T15:00:00Z');
   assert.deepEqual(await avisarSemLogin('betrebels', { MONITOR_PASTA: base }, deps(dia1)), { ok: true, enviado: true });
-  assert.equal(enviadas[0], '🔑 <b>Betrebels</b>: entre de novo no Chrome. A extensão não achou o login na Betrebels; depois de entrar, toque em "Ler todas as casas agora".');
+  assert.equal(enviadas[0], '🔑 <b>Betrebels</b>: entre de novo no Chrome. A extensão não achou o login na Betrebels; toque em "Abrir só a Betrebels" na extensão: a janela de login abre já preenchida, é só apertar Login.');
   assert.deepEqual(await avisarSemLogin('betrebels', { MONITOR_PASTA: base }, deps(dia1 + 3600e3)), { ok: true, enviado: false }, 'mesmo dia: não repete');
   tg.falhar = true;
   assert.equal((await avisarSemLogin('duel', { MONITOR_PASTA: base }, deps(dia1))).ok, false);

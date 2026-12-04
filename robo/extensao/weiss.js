@@ -136,7 +136,10 @@
       diag: { motivo, respostas: 0, listas, menu: !!menu, cliques: passo, entrar, vis: document.visibilityState } }).catch(() => {});
   }
 
-  // Betrebels (pedido do Lucas, 3/dez/2026, em teste): o Chrome dele guarda o usuário e a senha da Betrebels e preenche
+  // Betrebels (pedido do Lucas, 3/dez/2026). Testado de verdade no mesmo dia: o Chrome NÃO entrega a senha preenchida à
+  // página antes de o Lucas mexer nela (proteção do Chrome; não contornar), então na prática a extensão só abre o
+  // formulário já preenchido e o Lucas aperta Login. O Lucas pediu para deixar assim.
+  // o Chrome dele guarda o usuário e a senha da Betrebels e preenche
   // o formulário de login da casa. Numa leitura que ele pediu (endereço com #ler-apostas), sem login, a extensão abre o
   // formulário da própria página ("Login" do topo) e aperta o "Login" dele, NO MÁXIMO UMA VEZ POR DIA, e só se o Chrome
   // já tiver preenchido os dois campos. Nunca digita nada e nunca lê a senha (só confere se o campo não está vazio);

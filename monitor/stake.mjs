@@ -259,7 +259,11 @@ export async function avisarSemLogin(casa, env = process.env, deps = {}) {
   const nome = CASAS[casa].nome;
   const tg = deps.telegram || makeTelegram({ token: segredos.TELEGRAM_BOT_TOKEN, chatId: segredos.TELEGRAM_CHAT_ID, fetchFn: deps.telegramFetch });
   try {
-    await tg.send(`🔑 <b>${esc(nome)}</b>: entre de novo no Chrome. A extensão não achou o login na ${esc(nome)}; depois de entrar, toque em "Ler todas as casas agora".`);
+    // Betrebels: a extensão abre a janela de login da casa já preenchida pelo Chrome (falta só o clique do Lucas).
+    const como = casa === 'betrebels'
+      ? 'toque em "Abrir só a Betrebels" na extensão: a janela de login abre já preenchida, é só apertar Login.'
+      : `depois de entrar, toque em "Ler todas as casas agora".`;
+    await tg.send(`🔑 <b>${esc(nome)}</b>: entre de novo no Chrome. A extensão não achou o login na ${esc(nome)}; ${como}`);
   } catch (e) {
     log(`Aviso de login da ${nome} não enviado: ${describeTelegram(e)}.`);
     return { ok: false, erro: 'O Telegram não aceitou o aviso agora.' };

@@ -62,7 +62,7 @@ const CASAS = {
   // MyStake: a lista vem do quadro de esportes do próprio site; quem fala com a extensão é a janela principal.
   mystake: {
     nome: 'MyStake', origem: /^https:\/\/(www\.)?mystake\.com\//, mensagem: 'mystake-pagina',
-    abrir: 'https://mystake.com/en/sportsbook/mybets#ler-apostas',
+    abrir: 'https://mystake.com/sportsbook/mybets#ler-apostas',
     semApostas: 'Não achei a lista de apostas da MyStake. Você está logado na MyStake neste Chrome?',
     semLogin: 'Você não está logado na MyStake neste Chrome. Toque em "Abrir só a MyStake": a janela de login da casa abre, é só entrar.',
   },

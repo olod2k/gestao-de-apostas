@@ -33,7 +33,7 @@ function armazem() {
 const STAKE = 'https://stake.com/pt/my-bets/sports', STAKE_ENC = 'https://stake.com/pt/my-bets/sports/settled',
   DUEL = 'https://duel.com/sports?bt-path=%2Fbets#ler-apostas', WEISS = 'https://weiss.bet/pt-br/sport/betHistory#ler-apostas',
   BETREBELS = 'https://www.betrebels.com/sports?page=betHistory#ler-apostas';
-const MYSTAKE = 'https://mystake.com/en/sportsbook/mybets#ler-apostas', ONEWIN = 'https://1win.com/betting/bets-history#ler-apostas';
+const MYSTAKE = 'https://mystake.com/sportsbook/mybets#ler-apostas', ONEWIN = 'https://1win.com/betting/bets-history#ler-apostas';
 const MELBET = 'https://melbet-03787.pro', MELBET2 = 'https://melbet-04112.pro';
 
 function chromeFalso({ programa, permitidas = [] } = {}) {

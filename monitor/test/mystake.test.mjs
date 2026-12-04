@@ -25,7 +25,7 @@ const item = (o = {}) => Object.assign({ Result: 2, Value: 2.1, Deleted: false, 
   Sport: { ID: 1, KeyName: 'Soccer', Name: 'Futebol' }, Champ: { KeyName: 'brasileirao', Name: 'Brasileirão' },
   Game: { ID: 501, StartTime: JOGO, Team1: { Name: 'Grêmio' }, Team2: { Name: 'Internacional' } },
   Market: { Name: 'Awayteam total cards' }, Position: { Name: 'Under' }, Team1Score: 1, Team2Score: 0 }, o);
-const bilhete = (o = {}, itens = [item()]) => Object.assign({ ID: 312881933, ActionTime: T, Amount: 50, SystemBet: 0, Koef: 2.1, WinAmount: 105,
+const bilhete = (o = {}, itens = [item()]) => Object.assign({ ID: 312881933, ActionTime: T, Amount: 50, SystemBet: 50, Koef: 2.1, WinAmount: 105,
   WinKoef: 2.1, CurrencySTR: 'BRL', Currency: 21, Status: 10, Result: 2, TicketType: 0, IsSystem: false, CashOut: false, IsBonus: false,
   PossibleWin: 105, Player: { Login: 'fulano', Email: 'x@y' }, Items: itens }, o);
 const lista = (tickets, count = tickets.length) => ({ url: HIST, corpo: JSON.stringify({ Error: null, Tickets: tickets, Count: count }) });

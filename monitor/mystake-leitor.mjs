@@ -7,7 +7,7 @@
 //   → { Error: null, Tickets: [bilhete], Count }
 // Bilhete (formato visto em 3/dez/2026, 11 bilhetes, todos múltiplas liquidadas):
 //   { ID, ActionTime (ms), Amount (stake), Koef (odd), WinAmount, WinKoef, CurrencySTR: "BRL", Status: 10, Result
-//     (2 = ganhou, 3 = perdeu; o filtro "Active" pede result 0), TicketType, IsSystem, SystemBet, CashOut, IsBonus,
+//     (2 = ganhou, 3 = perdeu; o filtro "Active" pede result 0), TicketType, IsSystem, SystemBet (= a stake, não é sistema), CashOut, IsBonus,
 //     PossibleWin, Player (dado pessoal: a extensão tira antes de mandar; aqui também não é usado),
 //     Items: [{ Result, Value (odd da perna), Deleted, Sport { KeyName "Soccer", Name }, Champ { Name },
 //               Game { ID, StartTime (ms), Team1 { Name }, Team2 { Name } }, Market { Name }, Position { Name },
@@ -90,7 +90,8 @@ export function converter(t) {
     out.market = pernas.map((l) => l.market).filter(Boolean).join(' + ');
   }
   // Sistema e aposta com bônus (stake que não é dinheiro dele): conferir.
-  const sistema = t.IsSystem === true || num(t.SystemBet) > 0;
+  // (SystemBet não indica sistema: na MyStake ele traz a stake da aposta, em toda aposta; visto em 4/dez/2026.)
+  const sistema = t.IsSystem === true;
   if (r.review || sistema || t.IsBonus === true || !out.event || !(stake > 0)) out.review = true;
   return out;
 }

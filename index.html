@@ -964,7 +964,7 @@
         <div class="field span4"><label for="f-market" id="f-market-label">Mercado</label><input type="text" id="f-market" required></div>
         <div class="field span2"><label for="f-tipster">Tipster (opcional)</label><input type="text" id="f-tipster" list="tipster-list"></div>
         <div class="field span2"><label for="f-bank">Banca</label><select id="f-bank"></select></div>
-        <div class="field"><label for="f-odd">Odd</label><input type="number" id="f-odd" step="0.001" min="1" inputmode="decimal" required></div>
+        <div class="field"><label for="f-odd">Odd</label><input type="number" id="f-odd" step="0.0001" min="1" inputmode="decimal" required></div>
         <div class="field">
           <div class="label-row"><label for="f-stake" id="f-stake-label">Stake (R$)</label>
             <span class="mini-toggle" id="stake-mode"><button type="button" data-mode="reais" tabindex="-1">R$</button><button type="button" data-mode="unidades" tabindex="-1">u</button></span>
@@ -1350,6 +1350,8 @@ const dateBR = (iso) => iso ? iso.split('-').reverse().join('/') : '';
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2));
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const round2 = (v) => Math.round(v * 100) / 100;
+// Odd: a ficha aceita até 4 casas depois da vírgula (ex.: 2,1877); a tela mostra 2 e as contas usam o valor guardado.
+const round4 = (v) => Math.round(v * 10000) / 10000;
 function parseNum(v){
   if(typeof v === 'number') return isFinite(v) ? v : 0;
   let s = String(v ?? '').trim().replace(/R\$|\s|%/g,'');
@@ -2590,10 +2592,12 @@ function resetForm(){
 
 $('bet-form').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const odd = parseNum($('f-odd').value);
+  let odd = round4(parseNum($('f-odd').value));
   let stake = round2(stakeReais());
   // Ficha do monitor (casa cripto): a stake exata em R$ não é arredondada quando o campo não foi mexido.
   const orig = editingId ? bets.find(x => x.id === editingId) : null;
+  // O mesmo para a odd: ficha de coletor com odd de mais casas (exchange) continua exata se o campo não mudou.
+  if(orig && Number(orig.odd) > 0 && round4(Number(orig.odd)) === odd) odd = Number(orig.odd);
   if(orig && Number(orig.stake) > 0 && round2(Number(orig.stake)) === stake) stake = Number(orig.stake);
   if(!(odd >= 1)){ showToast('Odd inválida', 'A odd precisa ser 1 ou maior.', 'err'); $('f-odd').focus(); return; }
   if(!(stake > 0)){ showToast('Stake inválida', 'Informe o valor apostado.', 'err'); $('f-stake').focus(); return; }
@@ -2669,7 +2673,7 @@ function editBet(id){
   $('f-notes').value = b.notes || '';
   renderBankSelects();
   $('f-bank').value = betBankId(b);
-  $('f-odd').value = b.odd || '';
+  $('f-odd').value = b.odd ? round4(b.odd) : '';
   $('f-stake').value = b.stake ? round2(b.stake) : '';
   $('f-cashout').value = b.cashout ?? '';
   setKind(b.kind === 'multipla' ? 'multipla' : 'simples');
@@ -2763,7 +2767,7 @@ function fillForm(o){
   applyStakeMode(settings.prefs.stakeMode);
   const sr = Number(o.stake) || 0, odd = Number(o.odd) || 0;
   $('f-stake').value = sr ? (stakeMode === 'unidades' ? round2(sr / unitValue(formBankId())) : sr) : '';
-  $('f-odd').value = odd || '';
+  $('f-odd').value = odd ? round4(odd) : '';
   $('f-cashout').value = o.cashout != null && o.cashout !== '' ? o.cashout : '';
   updatePreview(); updateWarnings();
   setTimeout(() => $('bet-form').scrollIntoView({behavior:'smooth', block:'start'}), 30);

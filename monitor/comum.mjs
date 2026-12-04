@@ -212,9 +212,18 @@ const dec = (v) => { const [s, id] = String(v || '').split('|'); return { s, id:
 //   - oddExata: a odd da casa é a que dá o lucro exato (já desconta a comissão da exchange; Stake: odd com boost); vale
 //     também na ficha casada.
 //   - oddOriginal (Stake): odd antes do boost, só para achar a ficha do Lucas feita com ela.
+// Cashout que devolveu exatamente a stake (na moeda da casa) = aposta cancelada pela casa: entra como devolvida
+// (pedido do Lucas, 4/dez/2026). Vale para todas as casas; ficha já gravada como cashout passa a devolvida na próxima leitura.
+export function cashoutCancelado(b) {
+  if (!b || b.status !== 'cashout' || !(Number(b.stake) > 0)) return b;
+  const st = Number(b.stake), p = Number(b.payout);
+  if (!(Math.abs(p - st) <= Math.max(0.011, st * 0.005))) return b;
+  return Object.assign({}, b, { status: 'void', payout: st });
+}
 const statusVisto = (b) => (b.marca != null && b.marca !== '' ? `${b.status}~${b.marca}` : b.status);
 export async function runCollector({ key, account, bets, balance, store, rate, state, source = 'api', duvida = 'nova', now = Date.now(), extra = null }) {
   const n = { novas: 0, casadas: 0, conferir: 0, atualizadas: 0, adiadas: 0, ignoradas: 0, mercados: 0, semMercado: 0, datas: 0, saldo: false, eventos: [], datasJogo: {} };
+  bets = (bets || []).map(cashoutCancelado);
   state = state || await store.state();
   const seen = Object.assign({}, (state[key] && state[key].seen) || {});
   // Fichas do coletor criadas sem mercado (Weiss: o mercado só chega quando a aposta é aberta na lista). Quando ele

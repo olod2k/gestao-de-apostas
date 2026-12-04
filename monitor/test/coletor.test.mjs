@@ -114,6 +114,26 @@ test('cashout / dead heat: retorno convertido pela cotação da hora da aposta',
   assert.equal(b.profit, calcProfit(9.8 * RATE, 1.85, 'cashout', 6 * RATE));
 });
 
+test('cashout que devolveu a stake inteira = aposta cancelada: entra como devolvida (também ficha já gravada)', async () => {
+  const st = memStore();
+  await run(st, [houseBet({ status: 'cashout', payout: 9.8 })]);
+  let b = st.db.bets.get('ext-cloudbet-r-1');
+  assert.equal(b.result, 'void');
+  assert.equal(b.profit, 0);
+  assert.equal(b.cashout, undefined);
+  // ficha que um coletor antigo gravou como cashout com a stake de volta: vira devolvida na próxima leitura
+  const st2 = memStore({ state: { 'cloudbet:acc1': { seen: { 'r-2': 'cashout' } } },
+    bets: [{ id: 'ext-cloudbet-r-2', extId: 'r-2', bookie: 'Cloudbet', result: 'cashout', stake: 9.8 * RATE, odd: 1.85, cashout: 9.8 * RATE, profit: 0, date: '2026-11-30' }] });
+  await run(st2, [houseBet({ extId: 'r-2', status: 'cashout', payout: 9.8 })]);
+  b = st2.db.bets.get('ext-cloudbet-r-2');
+  assert.equal(b.result, 'void');
+  assert.equal(b.profit, 0);
+  // cashout com outro valor continua cashout
+  const st3 = memStore();
+  await run(st3, [houseBet({ status: 'cashout', payout: 9.5 })]);
+  assert.equal(st3.db.bets.get('ext-cloudbet-r-1').result, 'cashout');
+});
+
 test('casa com a ficha feita pelo print: preenche extId e troca a stake pela exata, sem duplicar', async () => {
   const manual = { id: 'm1', date: '2026-12-01', bookie: 'CloudBet', team1: 'Man City', team2: 'Man Utd', teams: 'Man City x Man Utd', odd: 1.86, stake: 53, result: 'pendente', profit: 0, source: 'print', createdAt: T0 + 5000, tipster: 'Fulano' };
   const st = memStore({ bets: [manual] });

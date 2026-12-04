@@ -325,12 +325,14 @@ test('extensão: só lê — sem rede, só nas páginas das casas; acesso a outr
     [['https://weiss.bet/*', 'https://www.betrebels.com/*', 'https://betrebels.com/*'], ['weiss.js'], 'ISOLATED', false],
     [mystake, ['mystake-pagina.js'], 'MAIN', true], // a parte de esportes da MyStake fica num quadro do próprio site
     [mystake, ['mystake.js'], 'ISOLATED', false], // só a janela principal fala com a extensão
+    [['https://1win.com/*', 'https://www.1win.com/*'], ['onewin-pagina.js'], 'MAIN', false],
+    [['https://1win.com/*', 'https://www.1win.com/*'], ['onewin.js'], 'ISOLATED', false],
     [aprender, ['aprender-pagina.js'], 'MAIN', true],
     [aprender, ['aprender.js'], 'ISOLATED', true],
   ]);
   assert.match(m.content_security_policy.extension_pages, /connect-src 'none'/, 'fundo e janela não podem abrir conexão nenhuma');
   const semComentario = (f) => lerExt(f).replace(/\/\/.*$/gm, '');
-  const LEITORES = ['leitor.js', 'stake-abriu.js', 'duel.js', 'weiss.js', 'melbet.js', 'mystake.js', 'aprender.js'];
+  const LEITORES = ['leitor.js', 'stake-abriu.js', 'duel.js', 'weiss.js', 'melbet.js', 'mystake.js', 'onewin.js', 'aprender.js'];
   for (const f of [...LEITORES, 'fundo.js', 'popup.js']) {
     assert.doesNotMatch(semComentario(f), /\bfetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon|EventSource|\beval\s*\(|new Function|innerHTML|insertAdjacentHTML|document\.write|importScripts|chrome\.(debugger|cookies|webRequest|history|downloads)|executeScript|insertCSS|\.submit\s*\(|dispatchEvent/,
       `${f} não pode pedir nada à internet nem mexer na página`);
@@ -339,7 +341,7 @@ test('extensão: só lê — sem rede, só nas páginas das casas; acesso a outr
   for (const f of [...LEITORES, 'popup.js']) assert.doesNotMatch(semComentario(f), /chrome\.scripting/, f);
   assert.deepEqual([...new Set(semComentario('fundo.js').match(/chrome\.scripting\.\w+/g))].sort(),
     ['chrome.scripting.getRegisteredContentScripts', 'chrome.scripting.registerContentScripts', 'chrome.scripting.unregisterContentScripts']);
-  for (const f of ['leitor.js', 'stake-abriu.js', 'fundo.js', 'popup.js', 'melbet.js', 'aprender.js']) assert.doesNotMatch(semComentario(f), /\.click\s*\(/, `${f} não clica em nada`);
+  for (const f of ['leitor.js', 'stake-abriu.js', 'fundo.js', 'popup.js', 'melbet.js', 'onewin.js', 'aprender.js']) assert.doesNotMatch(semComentario(f), /\.click\s*\(/, `${f} não clica em nada`);
   // o vigia da Stake não lê a página: só o endereço da aba
   assert.doesNotMatch(semComentario('stake-abriu.js'), /document\.|querySelector|textContent|innerText|MutationObserver|postMessage/);
   // Duel: um único clique, no filtro "All" da lista de apostas, só na leitura pedida (endereço com #ler-apostas)

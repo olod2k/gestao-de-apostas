@@ -33,7 +33,7 @@ function armazem() {
 const STAKE = 'https://stake.com/pt/my-bets/sports', STAKE_ENC = 'https://stake.com/pt/my-bets/sports/settled',
   DUEL = 'https://duel.com/sports?bt-path=%2Fbets#ler-apostas', WEISS = 'https://weiss.bet/pt-br/sport/betHistory#ler-apostas',
   BETREBELS = 'https://www.betrebels.com/sports?page=betHistory#ler-apostas';
-const MYSTAKE = 'https://mystake.com/en/sportsbook/mybets#ler-apostas';
+const MYSTAKE = 'https://mystake.com/en/sportsbook/mybets#ler-apostas', ONEWIN = 'https://1win.com/betting/bets-history#ler-apostas';
 const MELBET = 'https://melbet-03787.pro', MELBET2 = 'https://melbet-04112.pro';
 
 function chromeFalso({ programa, permitidas = [] } = {}) {
@@ -220,9 +220,13 @@ test('fundo: "Ler todas as casas agora" — uma aba no fundo, as casas uma de ca
   daPagina(r, aba, 'https://mystake.com/sportsbookv4/index.html', { tipo: 'mystake-pagina', pagina: 'mystake:historico', respostas: [{ q: 1 }] }, 3);
   daPagina(r, aba, MYSTAKE, { tipo: 'mystake-pagina', pagina: 'mystake:historico', respostas: [{ m: 1 }], saldo: { valor: 12.5, moeda: 'BRL' } });
   await esperar();
+  // depois a 1win
+  assert.equal(urlDe(r, aba), ONEWIN);
+  daPagina(r, aba, 'https://1win.com/betting/bets-history', { tipo: 'onewin-pagina', pagina: 'onewin:historico', respostas: [{ o: 1 }] });
+  await esperar();
   assert.deepEqual(r.abasFechadas, [aba], 'fim: a aba fecha sozinha');
   assert.equal(r.alarmes['fim-casa'], undefined);
-  assert.deepEqual(apostas(r).map((m) => m.casa), ['stake', 'stake', 'duel', 'weiss', 'betrebels', 'mystake']);
+  assert.deepEqual(apostas(r).map((m) => m.casa), ['stake', 'stake', 'duel', 'weiss', 'betrebels', 'mystake', 'onewin']);
   assert.deepEqual(apostas(r)[5].paginas, [{ pagina: 'mystake:historico', respostas: [{ m: 1 }], saldo: { valor: 12.5, moeda: 'BRL' } }]);
   assert.deepEqual(apostas(r)[1].paginas.map((p) => p.pagina), ['/pt/my-bets/sports', '/pt/my-bets/sports/settled'], 'simulação da Stake junta as páginas');
   e = await doPopup(r, 'estado');

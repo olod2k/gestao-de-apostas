@@ -1,5 +1,5 @@
 // Parte de fundo da extensão: recebe o que os leitores acharam nas páginas das casas (leitor.js na Stake, duel.js na
-// Duel, weiss.js na Weiss e na Betrebels, melbet.js na Melbet, mystake.js na MyStake) e passa ao programa do PC (native messaging
+// Duel, weiss.js na Weiss e na Betrebels, melbet.js na Melbet, mystake.js na MyStake, onewin.js na 1win) e passa ao programa do PC (native messaging
 // "br.gestaoapostas.stake", instalado pelo robo/instalar-stake.ps1), que grava no app. A política da extensão
 // (manifest.json) proíbe qualquer conexão de rede: daqui nada vai para as casas nem para a internet.
 //
@@ -65,6 +65,13 @@ const CASAS = {
     abrir: 'https://mystake.com/en/sportsbook/mybets#ler-apostas',
     semApostas: 'Não achei a lista de apostas da MyStake. Você está logado na MyStake neste Chrome?',
     semLogin: 'Você não está logado na MyStake neste Chrome. Toque em "Abrir só a MyStake": a janela de login da casa abre, é só entrar.',
+  },
+  // 1win: a lista vem do servidor de esportes que ela usa (top-parser.com), pedido pela própria página.
+  onewin: {
+    nome: '1win', origem: /^https:\/\/(www\.)?1win\.com\//, mensagem: 'onewin-pagina',
+    abrir: 'https://1win.com/betting/bets-history#ler-apostas',
+    semApostas: 'Não achei a lista de apostas da 1win. Você está logado na 1win neste Chrome?',
+    semLogin: 'Você não está logado na 1win neste Chrome. Entre uma vez na 1win.com neste Chrome (ela lembra) e pronto.',
   },
 };
 const TODAS = Object.keys(CASAS);

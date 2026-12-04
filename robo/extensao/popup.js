@@ -11,6 +11,7 @@ const COMO = {
   betrebels: 'My Bets na betrebels.com/sports (Settled e Open, últimos dias). Para apostas mais antigas, abra só a Betrebels e mude a data na própria lista; para o mercado entrar na ficha, abra a aposta na lista.',
   melbet: 'Histórico de apostas da Melbet (o período que a página mostra). Para apostas mais antigas, abra só a Melbet e mude as datas na própria lista.',
   mystake: 'My Bets de esportes na mystake.com (todas as apostas que a lista mostra). Sem login, a extensão abre a janela de login da casa: é só entrar.',
+  onewin: 'Bet history na 1win.com (filtro "All", o que a página mostra). Para apostas mais antigas, abra só a 1win e role a lista até o fim.',
 };
 const DICA_MAIS = {
   stake: 'Se quiser incluir mais apostas antigas antes de gravar, use "Ler apostas mais antigas"; elas entram nesta mesma simulação.',
@@ -19,6 +20,7 @@ const DICA_MAIS = {
   betrebels: 'Se quiser incluir mais apostas antigas antes de gravar, mude a data na lista da Betrebels (e passe as páginas); elas entram nesta mesma simulação. Aposta aberta na lista leva o mercado junto.',
   melbet: 'Se quiser incluir mais apostas antigas antes de gravar, mude as datas na lista da Melbet; elas entram nesta mesma simulação.',
   mystake: 'Se quiser incluir mais apostas antigas antes de gravar, mude as datas na lista da MyStake; elas entram nesta mesma simulação.',
+  onewin: 'Se quiser incluir mais apostas antigas antes de gravar, role a lista da 1win até o fim; elas entram nesta mesma simulação.',
 };
 const APRENDER = 'Ainda sem leitor. Entre na casa neste Chrome e abra Minhas apostas (e a lista de apostas) uma vez: a extensão guarda o formato da página só no seu PC, para o leitor dela ser feito.';
 
@@ -32,7 +34,7 @@ function quando(em) {
 function nomePagina(casa, p) {
   if (casa === 'duel') return /todas/.test(p || '') ? 'todas as apostas' : 'em aberto';
   if (casa === 'weiss' || casa === 'betrebels') return /processadas/.test(p || '') ? 'em aberto e liquidadas' : 'em aberto';
-  if (casa === 'melbet' || casa === 'mystake') return 'histórico';
+  if (casa === 'melbet' || casa === 'mystake' || casa === 'onewin') return 'histórico';
   const m = /[?&]page=(\d+)/.exec(p || '');
   if (/\/settled/.test(p || '')) return 'encerradas' + (m ? `, página ${Number(m[1]) + 1}` : '');
   return 'em aberto';
@@ -85,6 +87,7 @@ function mostrar(casa, el, { nome, ultimo, pendentes, endereco }) {
   if (casa === 'duel' && r.ok && r.maisAntigas) q('resumo').textContent += ' · Há apostas mais antigas: role a lista da Duel até o fim para lê-las.';
   const altenar = casa === 'weiss' || casa === 'betrebels';
   if (altenar && r.ok && r.maisAntigas) q('resumo').textContent += ` · A lista da ${nome} tem mais páginas: passe para a próxima na própria lista para lê-las.`;
+  if (casa === 'onewin' && r.ok && r.maisAntigas) q('resumo').textContent += ' · A 1win tem mais apostas do que chegaram: role a lista até o fim para lê-las.';
   if (casa === 'mystake' && r.ok && r.maisAntigas) q('resumo').textContent += ' · A MyStake tem mais apostas do que chegaram: role a lista ou mude as datas nela para lê-las.';
   if (altenar && r.ok && r.semMercado) q('resumo').textContent += ` · ${plural(r.semMercado, 'aposta ainda sem mercado', 'apostas ainda sem mercado')}: abra-as na lista da ${nome} para o mercado entrar na ficha.`;
 
@@ -225,7 +228,7 @@ $('tudo').addEventListener('click', async () => {
 
 atualizar();
 pedir('programa').then((r) => {
-  // A versão 5 do programa é a que lê a MyStake; a 4 lê até a Melbet.
-  if (r && r.ok && !(Number(r.versao) >= 5)) $('programa').textContent = 'Programa do PC desatualizado: rode o instalador (instalar-stake.ps1) de novo para ler as casas novas.';
+  // A versão 6 do programa é a que lê a 1win; a 5 lê até a MyStake.
+  if (r && r.ok && !(Number(r.versao) >= 6)) $('programa').textContent = 'Programa do PC desatualizado: rode o instalador (instalar-stake.ps1) de novo para ler as casas novas.';
   else $('programa').textContent = r && r.ok ? 'Programa do PC: funcionando.' : 'Programa do PC: ' + ((r && r.erro) || 'não respondeu.');
 });

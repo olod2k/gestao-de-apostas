@@ -1,4 +1,4 @@
-// Programa do PC da extensão do Chrome (fases 4 e 5 do docs/monitor.md): Stake, Duel, Weiss, Betrebels, Melbet e MyStake. Todas são lidas pela
+// Programa do PC da extensão do Chrome (fases 4 e 5 do docs/monitor.md): Stake, Duel, Weiss, Betrebels, Melbet, MyStake e 1win. Todas são lidas pela
 // extensão "Gestão de Apostas - Leitor de apostas" no Chrome do Lucas (robo/extensao): a Stake barra navegador controlado
 // por programa (anti-robô), a Duel o Lucas preferiu pela extensão (ela tem um antifraude que percebe robô) e a Weiss
 // entra pelo Google, que costuma recusar login em navegador controlado por programa. Quando ele
@@ -13,7 +13,7 @@
 //   { tipo: 'apostas', casa?, paginas: [{ pagina, respostas, saldo? }], confirmar? } → { ok, contagens..., ensaio?, plano? } ou { ok: false, erro }
 //   { tipo: 'semLogin', casa }                                             → { ok, enviado } (aviso no Telegram, no máximo 1 por dia e casa)
 //   { tipo: 'aprender', casa, pagina, respostas, html }                     → { ok, guardadas } (Marathonbet: só arquivo local)
-// casa = 'stake' (padrão), 'duel', 'weiss', 'betrebels', 'melbet' ou 'mystake'. saldo = { valor, moeda } lido no topo da página
+// casa = 'stake' (padrão), 'duel', 'weiss', 'betrebels', 'melbet', 'mystake' ou 'onewin' (1win). saldo = { valor, moeda } lido no topo da página
 // (Duel, Weiss, Betrebels, MyStake; moeda vazia = a da conta). Na primeira vez (a conta ainda não tem estado no monitor) nada é gravado: a resposta
 // traz a simulação ("plano") e o Lucas confirma no botão da extensão, que manda as mesmas páginas de novo com
 // confirmar: true. Casa sem conta em Contas monitoradas: a simulação mostra a conta que vai ser criada (banca das outras
@@ -34,11 +34,12 @@ import { lerApostasDuel } from './duel-leitor.mjs';
 import { lerApostasWeiss } from './weiss-leitor.mjs';
 import { lerApostasMelbet } from './melbet-leitor.mjs';
 import { lerApostasMyStake } from './mystake-leitor.mjs';
+import { lerApostasOneWin } from './onewin-leitor.mjs';
 import { makeTelegram, describeTelegram, esc } from './avisos.mjs';
 import { arquivoDatas, guardarDatasJogos } from './datas.mjs';
 import { acharConta, contaNova, soLeitura, linhasDoPlano } from './leitura.mjs';
 
-export const VERSAO = 5; // 5 = MyStake; 4 = Melbet, aviso de login caído, saldo do topo da página, data do jogo e aprendizado
+export const VERSAO = 6; // 6 = 1win; 5 = MyStake; 4 = Melbet, aviso de login caído, saldo do topo da página, data do jogo e aprendizado
 export const HOST = 'br.gestaoapostas.stake';
 const MAX_MENSAGEM = 32 * 1024 * 1024;
 const POR_PAGINA = 20; // a Stake mostra 20 apostas encerradas por página
@@ -55,6 +56,8 @@ export const CASAS = {
   melbet: { nome: 'Melbet', re: /mel\s*bet/i, ler: lerApostasMelbet, moeda: 'BRL', trava: 'melbet.trava', avisos: 'avisos-melbet.json' },
   // MyStake: esportes próprios num quadro do site; conta em reais.
   mystake: { nome: 'MyStake', re: /my\s*stake/i, ler: lerApostasMyStake, moeda: 'BRL', trava: 'mystake.trava', avisos: 'avisos-mystake.json' },
+  // 1win: histórico pelo servidor de esportes dela (top-parser.com) e saldo pelo próprio site; conta em reais.
+  onewin: { nome: '1win', re: /1\s*win/i, ler: lerApostasOneWin, moeda: 'BRL', trava: 'onewin.trava', avisos: 'avisos-onewin.json' },
 };
 // Casas em aprendizado (sem leitor ainda): só guardam no PC o formato da página de apostas.
 export const APRENDER = { marathonbet: 'Marathonbet' };
@@ -193,7 +196,7 @@ export async function receberApostas(msg, env = process.env, deps = {}) {
       // Duel: a lista "All" diz quantas apostas a casa tem; se for mais do que chegou, rolar a lista traz as outras.
       maisAntigas = leitura.total > leitura.lidas;
     } else {
-      // Weiss e Betrebels: a Altenar diz se a página da lista é a última. MyStake: o Count da lista é maior que o que veio.
+      // Weiss e Betrebels: a Altenar diz se a página da lista é a última. MyStake: o Count da lista é maior que o que veio. 1win: o total da lista é maior.
       maisAntigas = !!leitura.maisPaginas;
     }
     const ensaio = !state[key] && !msg.confirmar;

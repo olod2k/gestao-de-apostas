@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Gestão de Apostas - Leitor de apostas",
   "short_name": "Leitor de apostas",
-  "version": "2.2.0",
-  "description": "Lê suas apostas esportivas (Stake, Duel, Weiss, Betrebels, Melbet, MyStake) quando você pede e manda para o app Gestão de Apostas. Só lê: não faz pedidos às casas.",
+  "version": "2.3.0",
+  "description": "Lê suas apostas esportivas (Stake, Duel, Weiss, Betrebels, Melbet, MyStake, 1win) quando você pede e manda para o app Gestão de Apostas. Só lê: não faz pedidos às casas.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA9mIDrN7b81YAfGavZ4ymNhr2X50E3sbWCIPgQAlFDAu+wFhGvA7Z8Q/IeNODBCtXUUcbms191DQ4IK2531nY2faK0ggpefaqbG0VYqKZHpjeyY6lCNuWwLhegtDcnXBpVdgoyST9CRhcU7Lz0ZchFFNjnR9XTpGoDbxGd9xckMzq8XL8GVE0iCO7lyNqpxJfL/kEX+WomFhaw8JtomJyb7w6jR++PiCCQpuXtv62Cc2CqSzri/3Dnhrz05WNXsQplygBpsxC1IxzvQZi80SP1DGfTR1byu5gOUxPq/7uWs3SjGOvkAhURIwT1q0EobSd3d5B3/M+XRKoVfnjXLTWjQIDAQAB",
   "minimum_chrome_version": "116",
   "permissions": ["activeTab", "alarms", "nativeMessaging", "scripting", "storage"],
@@ -61,6 +61,19 @@
       "all_frames": false
     },
     {
+      "matches": ["https://1win.com/*", "https://www.1win.com/*"],
+      "js": ["onewin-pagina.js"],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": false
+    },
+    {
+      "matches": ["https://1win.com/*", "https://www.1win.com/*"],
+      "js": ["onewin.js"],
+      "run_at": "document_start",
+      "all_frames": false
+    },
+    {
       "matches": ["https://www.marathonbet.com/*", "https://marathonbet.com/*"],
       "js": ["aprender-pagina.js"],
       "run_at": "document_start",
@@ -77,7 +90,7 @@
   "background": { "service_worker": "fundo.js" },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Ler minhas apostas (Stake, Duel, Weiss, Betrebels, Melbet, MyStake)",
+    "default_title": "Ler minhas apostas (Stake, Duel, Weiss, Betrebels, Melbet, MyStake, 1win)",
     "default_icon": { "32": "icone-32.png", "192": "icone-192.png" }
   },
   "icons": { "32": "icone-32.png", "192": "icone-192.png" },

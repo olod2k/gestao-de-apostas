@@ -1,4 +1,4 @@
-﻿# Instala a leitura pelo Chrome da Stake, Duel, Weiss, Betrebels, Melbet e MyStake (fases 4 e 5 do docs/monitor.md).
+﻿# Instala a leitura pelo Chrome da Stake, Duel, Weiss, Betrebels, Melbet, MyStake e 1win (fases 4 e 5 do docs/monitor.md).
 # Essas casas são lidas por uma extensão no SEU Chrome (a Stake barra navegador controlado por programa; a Duel tem
 # antifraude que percebe robô; a Weiss entra pelo Google): quando você abre a página de apostas da casa, ela copia as
 # apostas que a página já recebeu e passa para um programa deste PC, que grava no app (igual ao coletor da Cloudbet:

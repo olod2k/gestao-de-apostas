@@ -319,7 +319,7 @@ test('login caído: aviso no Telegram no máximo uma vez por dia e casa; falha d
   assert.deepEqual(await atender({ tipo: 'semLogin', casa: 'stake' }, { MONITOR_PASTA: base }, deps(dia1)), { ok: true, enviado: true });
   assert.equal((await atender({ tipo: 'semLogin', casa: 'constructor' }, { MONITOR_PASTA: base }, deps(dia1))).ok, false);
   assert.deepEqual(await atender({ tipo: 'ping' }), { ok: true, versao: VERSAO });
-  assert.equal(VERSAO, 5);
+  assert.equal(VERSAO, 6);
 });
 
 test('aprendizado (Marathonbet): guarda só no PC, num arquivo por casa que não passa de 8 MB', () => {

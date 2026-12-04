@@ -1,4 +1,4 @@
-﻿# Instala a leitura pelo Chrome da Stake, da Duel e da Weiss (fases 4 e 5 do docs/monitor.md).
+﻿# Instala a leitura pelo Chrome da Stake, Duel, Weiss, Betrebels, Melbet e MyStake (fases 4 e 5 do docs/monitor.md).
 # Essas casas são lidas por uma extensão no SEU Chrome (a Stake barra navegador controlado por programa; a Duel tem
 # antifraude que percebe robô; a Weiss entra pelo Google): quando você abre a página de apostas da casa, ela copia as
 # apostas que a página já recebeu e passa para um programa deste PC, que grava no app (igual ao coletor da Cloudbet:
@@ -61,7 +61,7 @@ $manifesto = Join-Path $base 'stake-host.json'
 Set-Content -Path $bat -Encoding ASCII -Value "@echo off`r`n`"$node`" `"%~dp0monitor\stake.mjs`" %*`r`n"
 $json = [ordered]@{
     name = $hostNome
-    description = 'Gestão de Apostas: recebe as apostas da Stake, da Duel e da Weiss lidas pela extensão e grava no app'
+    description = 'Gestão de Apostas: recebe as apostas das casas lidas pela extensão e grava no app'
     path = $bat
     type = 'stdio'
     allowed_origins = @("chrome-extension://$extensaoId/")

@@ -1,5 +1,5 @@
 // Parte de fundo da extensão: recebe o que os leitores acharam nas páginas das casas (leitor.js na Stake, duel.js na
-// Duel, weiss.js na Weiss e na Betrebels, melbet.js na Melbet) e passa ao programa do PC (native messaging
+// Duel, weiss.js na Weiss e na Betrebels, melbet.js na Melbet, mystake.js na MyStake) e passa ao programa do PC (native messaging
 // "br.gestaoapostas.stake", instalado pelo robo/instalar-stake.ps1), que grava no app. A política da extensão
 // (manifest.json) proíbe qualquer conexão de rede: daqui nada vai para as casas nem para a internet.
 //
@@ -12,7 +12,7 @@
 // Na primeira vez de cada casa nada é gravado (simulação); ele confirma no botão da extensão.
 // Sem login numa leitura pedida por ele: "!" no ícone e aviso no Telegram (o programa do PC manda no máximo um por dia
 // e por casa).
-// MyStake e Marathonbet ainda estão em "aprendizado": a extensão guarda no PC (arquivo local) as respostas da página de
+// A Marathonbet ainda está em "aprendizado": a extensão guarda no PC (arquivo local) as respostas da página de
 // apostas que o Lucas abrir, para o leitor delas ser escrito depois. Nada vai para o app.
 // A Melbet muda de endereço (espelhos): o Lucas abre a Melbet numa aba e toca em "Usar esta aba como Melbet"; a extensão
 // pede permissão só para aquele endereço e passa a ler ali.
@@ -59,11 +59,17 @@ const CASAS = {
     semLogin: 'Você não está logado na Melbet neste Chrome. Entre uma vez na Melbet neste Chrome (ela lembra) e pronto.',
     semEndereco: 'Abra a Melbet numa aba deste Chrome e toque em "Usar esta aba como Melbet" (aqui na extensão).',
   },
+  // MyStake: a lista vem do quadro de esportes do próprio site; quem fala com a extensão é a janela principal.
+  mystake: {
+    nome: 'MyStake', origem: /^https:\/\/(www\.)?mystake\.com\//, mensagem: 'mystake-pagina',
+    abrir: 'https://mystake.com/en/sportsbook/mybets#ler-apostas',
+    semApostas: 'Não achei a lista de apostas da MyStake. Você está logado na MyStake neste Chrome?',
+    semLogin: 'Você não está logado na MyStake neste Chrome. Toque em "Abrir só a MyStake": a janela de login da casa abre, é só entrar.',
+  },
 };
 const TODAS = Object.keys(CASAS);
 // Casas em aprendizado: só guardam no PC o formato da página de apostas.
 const APRENDER = {
-  mystake: { nome: 'MyStake', origem: /^https:\/\/(www\.)?mystake\.com\// },
   marathonbet: { nome: 'Marathonbet', origem: /^https:\/\/(www\.)?marathonbet\.com\// },
 };
 const chave = (nome, casa) => `${nome}:${casa}`;
@@ -288,7 +294,7 @@ async function stakeAbriu(tabId, caminho) {
 }
 
 /* ------------------------------------------------------------------
-   Casas em aprendizado (MyStake, Marathonbet)
+   Casas em aprendizado (Marathonbet)
    ------------------------------------------------------------------ */
 async function aprender(casa, msg) {
   const respostas = (Array.isArray(msg.respostas) ? msg.respostas : []).slice(0, 40);
@@ -381,7 +387,7 @@ chrome.runtime.onMessage.addListener((msg, sender, responder) => {
     return false;
   }
   if (msg.tipo === 'aprender') {
-    // MyStake: a parte de esportes fica num quadro (iframe) do próprio site; por isso vale qualquer quadro da casa.
+    // Vale qualquer quadro da casa (a parte de esportes de algumas casas fica num iframe do próprio site).
     const a = APRENDER[msg.casa];
     if (a && sender.tab && a.origem.test(sender.url || '')) aprender(msg.casa, msg);
     return false;

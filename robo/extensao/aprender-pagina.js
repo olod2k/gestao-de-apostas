@@ -1,4 +1,4 @@
-// "Aprendizado" de casa nova (MyStake, Marathonbet), parte que roda dentro da página (extensão do Gestão de Apostas).
+// "Aprendizado" de casa nova (Marathonbet; a MyStake passou por aqui até ganhar leitor), parte que roda dentro da página (extensão do Gestão de Apostas).
 // Enquanto o leitor da casa não existe, a extensão guarda no PC do Lucas (arquivo local, nada vai para o app nem para a
 // internet) as respostas que a página de apostas recebe, para o leitor ser escrito a partir delas.
 // Este trecho roda no mesmo "mundo" da página e só olha as respostas em JSON que A PRÓPRIA PÁGINA recebe de endereços

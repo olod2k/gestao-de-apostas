@@ -314,7 +314,8 @@ test('extensão: só lê — sem rede, só nas páginas das casas; acesso a outr
   assert.equal(m.host_permissions, undefined, 'nenhum acesso fixo a sites');
   assert.equal(m.optional_permissions, undefined);
   assert.deepEqual(m.optional_host_permissions, ['https://*/*'], 'o Chrome pergunta ao Lucas, só para o endereço da Melbet');
-  const aprender = ['https://www.mystake.com/*', 'https://mystake.com/*', 'https://www.marathonbet.com/*', 'https://marathonbet.com/*'];
+  const mystake = ['https://www.mystake.com/*', 'https://mystake.com/*'];
+  const aprender = ['https://www.marathonbet.com/*', 'https://marathonbet.com/*'];
   assert.deepEqual(m.content_scripts.map((c) => [c.matches, c.js, c.world || 'ISOLATED', !!c.all_frames]), [
     [['https://stake.com/*my-bets/sports*'], ['leitor.js'], 'ISOLATED', false],
     [['https://stake.com/*'], ['stake-abriu.js'], 'ISOLATED', false], // só olha o endereço da aba
@@ -322,12 +323,14 @@ test('extensão: só lê — sem rede, só nas páginas das casas; acesso a outr
     [['https://duel.com/*'], ['duel.js'], 'ISOLATED', false],
     [['https://weiss.bet/*', 'https://www.betrebels.com/*', 'https://betrebels.com/*'], ['weiss-pagina.js'], 'MAIN', false],
     [['https://weiss.bet/*', 'https://www.betrebels.com/*', 'https://betrebels.com/*'], ['weiss.js'], 'ISOLATED', false],
-    [aprender, ['aprender-pagina.js'], 'MAIN', true], // a parte de esportes da MyStake fica num quadro do próprio site
+    [mystake, ['mystake-pagina.js'], 'MAIN', true], // a parte de esportes da MyStake fica num quadro do próprio site
+    [mystake, ['mystake.js'], 'ISOLATED', false], // só a janela principal fala com a extensão
+    [aprender, ['aprender-pagina.js'], 'MAIN', true],
     [aprender, ['aprender.js'], 'ISOLATED', true],
   ]);
   assert.match(m.content_security_policy.extension_pages, /connect-src 'none'/, 'fundo e janela não podem abrir conexão nenhuma');
   const semComentario = (f) => lerExt(f).replace(/\/\/.*$/gm, '');
-  const LEITORES = ['leitor.js', 'stake-abriu.js', 'duel.js', 'weiss.js', 'melbet.js', 'aprender.js'];
+  const LEITORES = ['leitor.js', 'stake-abriu.js', 'duel.js', 'weiss.js', 'melbet.js', 'mystake.js', 'aprender.js'];
   for (const f of [...LEITORES, 'fundo.js', 'popup.js']) {
     assert.doesNotMatch(semComentario(f), /\bfetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon|EventSource|\beval\s*\(|new Function|innerHTML|insertAdjacentHTML|document\.write|importScripts|chrome\.(debugger|cookies|webRequest|history|downloads)|executeScript|insertCSS|\.submit\s*\(|dispatchEvent/,
       `${f} não pode pedir nada à internet nem mexer na página`);

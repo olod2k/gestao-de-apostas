@@ -33,6 +33,7 @@ function armazem() {
 const STAKE = 'https://stake.com/pt/my-bets/sports', STAKE_ENC = 'https://stake.com/pt/my-bets/sports/settled',
   DUEL = 'https://duel.com/sports?bt-path=%2Fbets#ler-apostas', WEISS = 'https://weiss.bet/pt-br/sport/betHistory#ler-apostas',
   BETREBELS = 'https://www.betrebels.com/sports?page=betHistory#ler-apostas';
+const MYSTAKE = 'https://mystake.com/en/sportsbook/mybets#ler-apostas';
 const MELBET = 'https://melbet-03787.pro', MELBET2 = 'https://melbet-04112.pro';
 
 function chromeFalso({ programa, permitidas = [] } = {}) {
@@ -115,7 +116,7 @@ test('fundo: nada é lido sozinho — sem alarmes de leitura; a versão antiga p
   assert.equal(e.versao, 2);
   assert.equal(e.leitura.lendo, false);
   assert.equal(e.casas.melbet.endereco, '');
-  assert.deepEqual(Object.keys(e.aprendendo), ['mystake', 'marathonbet']);
+  assert.deepEqual(Object.keys(e.aprendendo), ['marathonbet']);
 });
 
 test('fundo: página aberta pelo Lucas — lê em silêncio o que a página recebeu (com o saldo); sem apostas não acende o "!"', async () => {
@@ -212,10 +213,17 @@ test('fundo: "Ler todas as casas agora" — uma aba no fundo, as casas uma de ca
   assert.equal(urlDe(r, aba), BETREBELS);
   daPagina(r, aba, 'https://www.betrebels.com/sports?page=betHistory#ler-apostas', { tipo: 'betrebels-pagina', pagina: 'betrebels:processadas', respostas: [{ x: 1 }] });
   await esperar();
-  // Melbet sem endereço escolhido: fica de fora da leitura (a janelinha pede o endereço)
+  // Melbet sem endereço escolhido: fica de fora da leitura (a janelinha pede o endereço); depois a MyStake
+  assert.equal(urlDe(r, aba), MYSTAKE);
+  assert.deepEqual(r.abasFechadas, []);
+  // a lista vem do quadro de esportes, mas quem manda é a janela principal; mensagem de um quadro é ignorada
+  daPagina(r, aba, 'https://mystake.com/sportsbookv4/index.html', { tipo: 'mystake-pagina', pagina: 'mystake:historico', respostas: [{ q: 1 }] }, 3);
+  daPagina(r, aba, MYSTAKE, { tipo: 'mystake-pagina', pagina: 'mystake:historico', respostas: [{ m: 1 }], saldo: { valor: 12.5, moeda: 'BRL' } });
+  await esperar();
   assert.deepEqual(r.abasFechadas, [aba], 'fim: a aba fecha sozinha');
   assert.equal(r.alarmes['fim-casa'], undefined);
-  assert.deepEqual(apostas(r).map((m) => m.casa), ['stake', 'stake', 'duel', 'weiss', 'betrebels']);
+  assert.deepEqual(apostas(r).map((m) => m.casa), ['stake', 'stake', 'duel', 'weiss', 'betrebels', 'mystake']);
+  assert.deepEqual(apostas(r)[5].paginas, [{ pagina: 'mystake:historico', respostas: [{ m: 1 }], saldo: { valor: 12.5, moeda: 'BRL' } }]);
   assert.deepEqual(apostas(r)[1].paginas.map((p) => p.pagina), ['/pt/my-bets/sports', '/pt/my-bets/sports/settled'], 'simulação da Stake junta as páginas');
   e = await doPopup(r, 'estado');
   assert.equal(e.leitura.lendo, false);
@@ -316,20 +324,22 @@ test('fundo: Melbet — "Usar esta aba como Melbet" registra os leitores só no 
   assert.equal((await doPopup(r, 'usarMelbet', { valor: 'http://melbet.example/' })).ok, false);
 });
 
-test('fundo: casas em aprendizado (MyStake, Marathonbet) — só guardam no PC; de outro site, nada', async () => {
+test('fundo: casa em aprendizado (Marathonbet) — só guarda no PC; de outro site ou casa que já tem leitor, nada', async () => {
   const r = chromeFalso({ programa: (m) => (m.tipo === 'aprender' ? { ok: true, guardadas: 3 } : { ok: true }) });
-  // a parte de esportes da MyStake fica num quadro do próprio site
-  daPagina(r, 4, 'https://www.mystake.com/sportsbookv4/index.html', { tipo: 'aprender', casa: 'mystake', pagina: '/sportsbookv4/index.html (quadro)', respostas: [{ url: 'u', corpo: {} }] }, 3);
-  daPagina(r, 4, 'https://evil.example.com/', { tipo: 'aprender', casa: 'mystake', respostas: [{ url: 'u', corpo: {} }] });
+  // a parte de esportes de algumas casas fica num quadro do próprio site: vale qualquer quadro
+  daPagina(r, 4, 'https://www.marathonbet.com/su/quadro', { tipo: 'aprender', casa: 'marathonbet', pagina: '/su/quadro (quadro)', respostas: [{ url: 'u', corpo: {} }] }, 3);
+  daPagina(r, 4, 'https://www.mystake.com/sportsbookv4/index.html', { tipo: 'aprender', casa: 'mystake', respostas: [{ url: 'u', corpo: {} }] }, 3);
+  daPagina(r, 4, 'https://evil.example.com/', { tipo: 'aprender', casa: 'marathonbet', respostas: [{ url: 'u', corpo: {} }] });
   daPagina(r, 4, 'https://www.marathonbet.com/en/', { tipo: 'aprender', casa: 'mystake', respostas: [{ url: 'u', corpo: {} }] });
   daPagina(r, 4, 'https://www.marathonbet.com/en/myaccount/bets', { tipo: 'aprender', casa: 'marathonbet', pagina: '/en/myaccount/bets', respostas: [], html: '<div>…</div>' });
   daPagina(r, 4, 'https://www.marathonbet.com/en/', { tipo: 'aprender', casa: 'marathonbet', respostas: [] });
   await esperar();
-  assert.deepEqual(r.nativas.map((m) => [m.tipo, m.casa]), [['aprender', 'mystake'], ['aprender', 'marathonbet']]);
+  assert.deepEqual(r.nativas.map((m) => [m.tipo, m.casa]), [['aprender', 'marathonbet'], ['aprender', 'marathonbet']]);
   assert.equal(apostas(r).length, 0, 'nada vai para o app');
   const e = await doPopup(r, 'estado');
-  assert.equal(e.aprendendo.mystake.ultimo.r.guardadas, 3);
-  assert.equal(e.casas.mystake, undefined);
+  assert.equal(e.aprendendo.marathonbet.ultimo.r.guardadas, 3);
+  assert.equal(e.aprendendo.mystake, undefined, 'a MyStake já tem leitor');
+  assert.equal(e.casas.mystake.nome, 'MyStake');
 });
 
 /* ------------------------------------------------------------------

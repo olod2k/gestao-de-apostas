@@ -67,7 +67,8 @@ Cada casa a que você der acesso vira uma conta em `settings/monitor`, com o seu
 | 4casters (exchange) | API oficial (chave criada pelo Lucas em My Account → Security → API Keys) | PC, a cada 30 min enquanto ligado (escolha do Lucas, 3/dez/2026) | Sim |
 | Betrebels | Extensão no Chrome do Lucas (mesmo sistema da Weiss, Altenar) | PC, só quando o Lucas pede | Sim, na próxima leitura que ele pedir |
 | Melbet | Extensão no Chrome do Lucas (sem API de conta; o endereço muda, o Lucas escolhe a aba na extensão) | PC, só quando o Lucas pede | Sim, na próxima leitura que ele pedir (a lista mostra o período que a Melbet escolhe) |
-| MyStake, Marathonbet | Extensão no Chrome do Lucas, em **aprendizado** (guarda no PC o formato da página de apostas; o leitor é escrito depois) | — | Ainda não |
+| MyStake | Extensão no Chrome do Lucas (2.2.0, `mystake-pagina.js` no quadro de esportes copia a resposta do `gethistory`; `mystake.js` na janela principal; `monitor/mystake-leitor.mjs`) | Sim (topo da página) | Sim (3/dez/2026) |
+| Marathonbet | Extensão no Chrome do Lucas, em **aprendizado** (guarda no PC o formato da página de apostas; o leitor é escrito depois) | — | Ainda não |
 | Qualquer casa nova | API, se houver; senão, robô; se barrar robô, extensão | Actions ou PC | Sim |
 | Casa ainda sem coletor | Print do bilhete + IA | App (celular ou PC) | Sim |
 

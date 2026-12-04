@@ -1,4 +1,4 @@
-// "Aprendizado" de casa nova (MyStake, Marathonbet), parte isolada (extensão do Gestão de Apostas).
+// "Aprendizado" de casa nova (Marathonbet; a MyStake passou por aqui até ganhar leitor), parte isolada (extensão do Gestão de Apostas).
 // Junta as respostas que o aprender-pagina.js copiou e, se a página for de apostas/histórico, uma cópia do HTML dela
 // (sem os scripts), e entrega ao fundo.js, que manda ao programa do PC: ele só guarda num arquivo local
 // (%LOCALAPPDATA%\GestaoApostas\aprender-<casa>.json) para o leitor da casa ser escrito depois. Nada vai para o app.

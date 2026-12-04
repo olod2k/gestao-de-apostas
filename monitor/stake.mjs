@@ -1,4 +1,4 @@
-// Programa do PC da extensão do Chrome (fases 4 e 5 do docs/monitor.md): Stake, Duel, Weiss, Betrebels e Melbet. Todas são lidas pela
+// Programa do PC da extensão do Chrome (fases 4 e 5 do docs/monitor.md): Stake, Duel, Weiss, Betrebels, Melbet e MyStake. Todas são lidas pela
 // extensão "Gestão de Apostas - Leitor de apostas" no Chrome do Lucas (robo/extensao): a Stake barra navegador controlado
 // por programa (anti-robô), a Duel o Lucas preferiu pela extensão (ela tem um antifraude que percebe robô) e a Weiss
 // entra pelo Google, que costuma recusar login em navegador controlado por programa. Quando ele
@@ -12,9 +12,9 @@
 //   { tipo: 'ping' }                                                       → { ok, versao }
 //   { tipo: 'apostas', casa?, paginas: [{ pagina, respostas, saldo? }], confirmar? } → { ok, contagens..., ensaio?, plano? } ou { ok: false, erro }
 //   { tipo: 'semLogin', casa }                                             → { ok, enviado } (aviso no Telegram, no máximo 1 por dia e casa)
-//   { tipo: 'aprender', casa, pagina, respostas, html }                     → { ok, guardadas } (MyStake, Marathonbet: só arquivo local)
-// casa = 'stake' (padrão), 'duel', 'weiss', 'betrebels' ou 'melbet'. saldo = { valor, moeda } lido no topo da página
-// (Duel, Weiss, Betrebels; moeda vazia = a da conta). Na primeira vez (a conta ainda não tem estado no monitor) nada é gravado: a resposta
+//   { tipo: 'aprender', casa, pagina, respostas, html }                     → { ok, guardadas } (Marathonbet: só arquivo local)
+// casa = 'stake' (padrão), 'duel', 'weiss', 'betrebels', 'melbet' ou 'mystake'. saldo = { valor, moeda } lido no topo da página
+// (Duel, Weiss, Betrebels, MyStake; moeda vazia = a da conta). Na primeira vez (a conta ainda não tem estado no monitor) nada é gravado: a resposta
 // traz a simulação ("plano") e o Lucas confirma no botão da extensão, que manda as mesmas páginas de novo com
 // confirmar: true. Casa sem conta em Contas monitoradas: a simulação mostra a conta que vai ser criada (banca das outras
 // contas monitoradas, moeda da casa), e ela é criada ao confirmar.
@@ -33,11 +33,12 @@ import { lerApostasStake } from './stake-leitor.mjs';
 import { lerApostasDuel } from './duel-leitor.mjs';
 import { lerApostasWeiss } from './weiss-leitor.mjs';
 import { lerApostasMelbet } from './melbet-leitor.mjs';
+import { lerApostasMyStake } from './mystake-leitor.mjs';
 import { makeTelegram, describeTelegram, esc } from './avisos.mjs';
 import { arquivoDatas, guardarDatasJogos } from './datas.mjs';
 import { acharConta, contaNova, soLeitura, linhasDoPlano } from './leitura.mjs';
 
-export const VERSAO = 4; // 4 = Melbet, aviso de login caído, saldo do topo da página, data do jogo e aprendizado
+export const VERSAO = 5; // 5 = MyStake; 4 = Melbet, aviso de login caído, saldo do topo da página, data do jogo e aprendizado
 export const HOST = 'br.gestaoapostas.stake';
 const MAX_MENSAGEM = 32 * 1024 * 1024;
 const POR_PAGINA = 20; // a Stake mostra 20 apostas encerradas por página
@@ -52,9 +53,11 @@ export const CASAS = {
   betrebels: { nome: 'Betrebels', re: /bet\s*rebels/i, ler: lerApostasWeiss, moeda: 'BRL', trava: 'betrebels.trava', avisos: 'avisos-betrebels.json' },
   // Melbet: o endereço muda (espelhos), mas o histórico e o saldo vêm nos mesmos caminhos; conta em reais.
   melbet: { nome: 'Melbet', re: /mel\s*bet/i, ler: lerApostasMelbet, moeda: 'BRL', trava: 'melbet.trava', avisos: 'avisos-melbet.json' },
+  // MyStake: esportes próprios num quadro do site; conta em reais.
+  mystake: { nome: 'MyStake', re: /my\s*stake/i, ler: lerApostasMyStake, moeda: 'BRL', trava: 'mystake.trava', avisos: 'avisos-mystake.json' },
 };
 // Casas em aprendizado (sem leitor ainda): só guardam no PC o formato da página de apostas.
-export const APRENDER = { mystake: 'MyStake', marathonbet: 'Marathonbet' };
+export const APRENDER = { marathonbet: 'Marathonbet' };
 const MAX_APRENDER = 8 * 1024 * 1024;
 
 export const pastaBase = (env = process.env) => env.MONITOR_PASTA || path.join(env.LOCALAPPDATA || '.', 'GestaoApostas');
@@ -190,7 +193,7 @@ export async function receberApostas(msg, env = process.env, deps = {}) {
       // Duel: a lista "All" diz quantas apostas a casa tem; se for mais do que chegou, rolar a lista traz as outras.
       maisAntigas = leitura.total > leitura.lidas;
     } else {
-      // Weiss e Betrebels: a Altenar diz se a página da lista é a última.
+      // Weiss e Betrebels: a Altenar diz se a página da lista é a última. MyStake: o Count da lista é maior que o que veio.
       maisAntigas = !!leitura.maisPaginas;
     }
     const ensaio = !state[key] && !msg.confirmar;
@@ -259,9 +262,11 @@ export async function avisarSemLogin(casa, env = process.env, deps = {}) {
   const nome = CASAS[casa].nome;
   const tg = deps.telegram || makeTelegram({ token: segredos.TELEGRAM_BOT_TOKEN, chatId: segredos.TELEGRAM_CHAT_ID, fetchFn: deps.telegramFetch });
   try {
-    // Betrebels: a extensão abre a janela de login da casa já preenchida pelo Chrome (falta só o clique do Lucas).
+    // Betrebels e MyStake: a extensão abre a janela de login da própria casa (a da Betrebels já preenchida pelo Chrome).
     const como = casa === 'betrebels'
       ? 'toque em "Abrir só a Betrebels" na extensão: a janela de login abre já preenchida, é só apertar Login.'
+      : casa === 'mystake'
+      ? 'toque em "Abrir só a MyStake" na extensão: a janela de login da casa abre, é só entrar.'
       : `depois de entrar, toque em "Ler todas as casas agora".`;
     await tg.send(`🔑 <b>${esc(nome)}</b>: entre de novo no Chrome. A extensão não achou o login na ${esc(nome)}; ${como}`);
   } catch (e) {

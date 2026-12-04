@@ -320,3 +320,103 @@ test('programa: Weiss sem conta — simulação, conta criada ao confirmar (USDT
   await atender({ tipo: 'apostas', casa: 'weiss', paginas: [{ pagina: 'weiss:abertas', respostas: [det(detAberta)] }] }, env, deps);
   assert.equal(st.db.bets.get('ext-weiss-7000000005').market, 'Celtics ML');
 });
+
+/* ------------------------------------------------------------------
+   Betrebels: "Login" com o usuário e a senha que o Chrome já preencheu (pedido do Lucas, 3/dez/2026, em teste)
+   ------------------------------------------------------------------ */
+function rodarBetrebels({ preenchido = true, captcha = false, guardado = null, entraDepois = true, hash = '#ler-apostas' } = {}) {
+  const enviados = [], timers = [], cliques = [];
+  const local = guardado ? { entrouBetrebels: guardado } : {};
+  let logado = false, formAberto = false;
+  const campo = (v) => ({ value: preenchido ? v : '' });
+  const usuario = campo('olod'), senha = campo('x');
+  const form = {
+    querySelector: (sel) => {
+      if (sel.includes('Username')) return usuario;
+      if (sel.includes('password')) return senha;
+      if (sel.includes('submit')) return { click() { cliques.push('login'); if (entraDepois) logado = true; } };
+      if (sel.includes('captcha')) return captcha ? {} : null;
+      return null;
+    },
+  };
+  const abrir = { click() { cliques.push('abrir'); formAberto = true; } };
+  const doc = {
+    visibilityState: 'visible',
+    querySelector: (sel) => {
+      if (sel === '#UserBalance') return { textContent: logado ? 'R$ 36,21' : '' };
+      if (sel.includes('btnLogin')) return logado ? null : abrir;
+      if (sel === '#form-login') return formAberto ? form : null;
+      return null;
+    },
+    querySelectorAll: () => [],
+  };
+  const win = { addEventListener: () => {} };
+  vm.runInContext(lerExt('weiss.js'), vm.createContext({
+    window: win, location: { hash, hostname: 'www.betrebels.com' }, document: doc,
+    chrome: {
+      runtime: { sendMessage: (m) => { enviados.push(JSON.parse(JSON.stringify(m))); return Promise.resolve(); } },
+      storage: { local: { get: async (k) => ({ [k]: local[k] }), set: async (o) => { Object.assign(local, o); } } },
+    },
+    setTimeout: (fn, ms) => { const t = { fn, ms, ativo: true }; timers.push(t); return t; },
+    clearTimeout: (t) => { if (t) t.ativo = false; },
+    Set,
+  }));
+  const folga = () => new Promise((ok) => setImmediate(ok));
+  // roda os relógios até "ms", deixando as promessas andarem entre eles
+  const correr = async (ms) => {
+    for (let i = 0; i < 80; i++) {
+      await folga(); await folga();
+      const ag = timers.splice(0);
+      let rodou = false;
+      for (const t of ag) if (t.ativo && t.ms <= ms) { t.ativo = false; t.fn(); rodou = true; } else if (t.ativo) timers.push(t);
+      if (!rodou) { await folga(); if (!timers.some((t) => t.ativo && t.ms <= ms)) break; }
+    }
+  };
+  return { enviados, cliques, local, correr, logado: () => logado };
+}
+const hojePC = new Date().toLocaleDateString('sv');
+
+test('extensão: Betrebels sem login na leitura pedida aperta "Login" uma vez por dia, só com o formulário já preenchido', async () => {
+  const b = rodarBetrebels();
+  await b.correr(8000);
+  assert.deepEqual(b.cliques, ['abrir', 'login']);
+  assert.equal(b.local.entrouBetrebels, hojePC, 'marca a tentativa do dia');
+  assert.equal(b.logado(), true);
+  await b.correr(20000);
+  assert.ok(b.enviados.every((m) => !m.semLogin), 'entrou: sem aviso');
+
+  // já tentou hoje: não aperta de novo, avisa como antes
+  const j = rodarBetrebels({ guardado: hojePC });
+  await j.correr(8000);
+  assert.deepEqual(j.cliques, []);
+  assert.equal(j.enviados.length, 1);
+  assert.equal(j.enviados[0].semLogin, true);
+  assert.equal(j.enviados[0].diag.entrar, 'ja-tentou-hoje');
+
+  // o Chrome não preencheu (ou não entregou a senha à página): abre o formulário, não aperta, avisa e não gasta o dia
+  const v = rodarBetrebels({ preenchido: false });
+  await v.correr(8000);
+  assert.deepEqual(v.cliques, ['abrir']);
+  assert.equal(v.enviados[0].diag.entrar, 'nao-preenchido');
+  assert.equal(v.local.entrouBetrebels, undefined);
+
+  // captcha no formulário: não aperta
+  const c = rodarBetrebels({ captcha: true });
+  await c.correr(8000);
+  assert.deepEqual(c.cliques, ['abrir']);
+  assert.equal(c.enviados[0].diag.entrar, 'captcha');
+
+  // apertou e continuou sem login: avisa 20 s depois
+  const f = rodarBetrebels({ entraDepois: false });
+  await f.correr(8000);
+  assert.deepEqual(f.cliques, ['abrir', 'login']);
+  assert.equal(f.enviados.length, 0);
+  await f.correr(20000);
+  assert.equal(f.enviados.length, 1);
+  assert.equal(f.enviados[0].diag.motivo, 'login-falhou');
+
+  // aberta pelo Lucas (sem #ler-apostas): nunca tenta
+  const h = rodarBetrebels({ hash: '' });
+  await h.correr(45000);
+  assert.deepEqual(h.cliques, []);
+});

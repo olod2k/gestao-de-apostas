@@ -16,7 +16,7 @@
   const casa = /(^|\.)betrebels\.com$/.test(location.hostname) ? 'betrebels' : 'weiss';
   const automatico = location.hash === '#ler-apostas';
   const recebidas = [];
-  let menu = null, listas = 0, passo = 0, espera = null, enviou = false, procurando = false, aposClique = null;
+  let menu = null, listas = 0, passo = 0, espera = null, enviou = false, procurando = false, aposClique = null, entrar = '';
 
   // Abas do histórico da Altenar (ficam dentro de um shadow root aberto), na ordem dos cliques.
   const ABAS = [new Set(['Processado', 'Processadas', 'Liquidadas', 'Settled']), new Set(['Aberto', 'Abertas', 'Open'])];
@@ -131,14 +131,64 @@
     if (document.querySelector('a[href*="/cashier/deposit"]')) return false;
     return [...document.querySelectorAll('button, a')].some((e) => /^(Entrar|Login|Log in|Sign in)$/i.test((e.textContent || '').trim()));
   }
+  function avisarSemLogin(motivo) {
+    chrome.runtime.sendMessage({ tipo: casa + '-pagina', pagina: casa + ':abertas', respostas: [], semLogin: true,
+      diag: { motivo, respostas: 0, listas, menu: !!menu, cliques: passo, entrar, vis: document.visibilityState } }).catch(() => {});
+  }
+
+  // Betrebels (pedido do Lucas, 3/dez/2026, em teste): o Chrome dele guarda o usuário e a senha da Betrebels e preenche
+  // o formulário de login da casa. Numa leitura que ele pediu (endereço com #ler-apostas), sem login, a extensão abre o
+  // formulário da própria página ("Login" do topo) e aperta o "Login" dele, NO MÁXIMO UMA VEZ POR DIA, e só se o Chrome
+  // já tiver preenchido os dois campos. Nunca digita nada e nunca lê a senha (só confere se o campo não está vazio);
+  // com captcha no formulário, não aperta. Não deu: o aviso de sempre ("entre de novo no Chrome").
+  const pausa = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  async function tentarEntrar() {
+    const hoje = new Date().toLocaleDateString('sv'); // AAAA-MM-DD do PC
+    const guardado = await chrome.storage.local.get('entrouBetrebels').catch(() => ({}));
+    if (guardado.entrouBetrebels === hoje) { entrar = 'ja-tentou-hoje'; return false; }
+    const abrir = document.querySelector('a.btnLogin, .btnLogin');
+    if (!abrir) { entrar = 'sem-botao'; return false; }
+    abrir.click();
+    let form = null;
+    for (let i = 0; i < 20 && !form; i++) {
+      await pausa(250);
+      const f = document.querySelector('#form-login');
+      if (f && f.querySelector('input[type="password"]')) form = f;
+    }
+    if (!form) { entrar = 'sem-formulario'; return false; }
+    await pausa(1500); // o Chrome preenche os campos
+    const usuario = form.querySelector('#Username, input[name="Username"]');
+    const senha = form.querySelector('input[type="password"]');
+    const botao = form.querySelector('button[type="submit"]');
+    if (form.querySelector('iframe, [class*="captcha"], [id*="captcha"], .cf-turnstile, .g-recaptcha')) { entrar = 'captcha'; return false; }
+    if (!usuario || !senha || !botao || !usuario.value || !senha.value) { entrar = 'nao-preenchido'; return false; }
+    await chrome.storage.local.set({ entrouBetrebels: hoje }).catch(() => {});
+    entrar = 'apertou';
+    botao.click();
+    return true;
+  }
+
   function olharLogin(n, seguidas = 0) {
     if (enviou || listas) return;
     const sem = semLogin();
     if (sem && seguidas >= 1) { // duas olhadas seguidas: não é só a página carregando
       enviou = true;
       clearTimeout(espera);
-      chrome.runtime.sendMessage({ tipo: casa + '-pagina', pagina: casa + ':abertas', respostas: [], semLogin: true,
-        diag: { motivo: 'sem-login', respostas: 0, listas, menu: !!menu, cliques: passo, vis: document.visibilityState } }).catch(() => {});
+      if (casa === 'betrebels') {
+        tentarEntrar().then((apertou) => {
+          if (!apertou) return avisarSemLogin('sem-login');
+          // A página costuma recarregar sozinha depois do login (e a leitura recomeça nela). Se em 20 s continuar sem
+          // login, avisa; se entrou sem recarregar, segue a leitura aqui mesmo.
+          setTimeout(() => {
+            if (semLogin()) return avisarSemLogin('login-falhou');
+            enviou = false;
+            comecarCliques();
+            esperar(12000);
+          }, 20000);
+        }, () => avisarSemLogin('sem-login'));
+        return;
+      }
+      avisarSemLogin('sem-login');
       return;
     }
     if (n < 10) setTimeout(() => olharLogin(n + 1, sem ? seguidas + 1 : 0), 2000);

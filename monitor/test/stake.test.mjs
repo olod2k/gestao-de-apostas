@@ -342,9 +342,17 @@ test('extensão: só lê — sem rede, só nas páginas das casas; acesso a outr
   // Duel: um único clique, no filtro "All" da lista de apostas, só na leitura pedida (endereço com #ler-apostas)
   assert.deepEqual(semComentario('duel.js').match(/\.click\s*\(/g), ['.click(']);
   assert.match(semComentario('duel.js'), /todas\.click\(\)/);
-  // Weiss/Betrebels: cliques só nas abas do histórico ("Processado" e "Aberto"), na leitura pedida
-  assert.deepEqual(semComentario('weiss.js').match(/\.click\s*\(/g), ['.click(']);
-  assert.match(semComentario('weiss.js'), /aba\.click\(\)/);
+  // Weiss/Betrebels: cliques nas abas do histórico ("Processado" e "Aberto") e, só na Betrebels, no "Login" do topo e no
+  // "Login" do formulário que o Chrome já preencheu (tentarEntrar, uma vez por dia); tudo só na leitura pedida
+  const w = semComentario('weiss.js');
+  assert.deepEqual(w.match(/\.click\s*\(/g), ['.click(', '.click(', '.click(']);
+  assert.match(w, /aba\.click\(\)/);
+  const entrarFn = w.slice(w.indexOf('async function tentarEntrar'), w.indexOf('function olharLogin'));
+  assert.match(entrarFn, /abrir\.click\(\)/);
+  assert.match(entrarFn, /botao\.click\(\)/);
+  assert.match(entrarFn, /!usuario\.value \|\| !senha\.value/, 'só aperta com os campos já preenchidos pelo Chrome');
+  assert.doesNotMatch(entrarFn, /senha\.value\s*[^\s|)]|sendMessage|postMessage/, 'a senha nunca sai dali');
+  assert.match(w, /if \(casa === 'betrebels'\) \{\s*tentarEntrar\(\)/);
   // os leitores não alteram a página: só leem
   for (const f of LEITORES) assert.doesNotMatch(lerExt(f), /appendChild|\.remove\(|setAttribute|removeAttribute|\.value\s*=|textContent\s*=|innerHTML\s*=|outerHTML\s*=/, f);
   // as partes que rodam dentro da página só olham as respostas que a página recebeu: não pedem nada e devolvem à página

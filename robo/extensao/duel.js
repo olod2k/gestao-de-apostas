@@ -40,6 +40,20 @@
     return null;
   }
 
+  // Saldo do topo da página (a carteira; a Duel mostra em USDT, com o ícone verde do Tether). Só lê o número.
+  function saldo() {
+    try {
+      const e = document.querySelector('button [data-testid="currency-amount"]');
+      if (!e) return null;
+      const valor = Number(String(e.textContent || '').replace(/[^\d.,]/g, '').replace(/,/g, ''));
+      if (!Number.isFinite(valor) || !/\d/.test(e.textContent || '')) return null;
+      const caixa = e.parentElement && e.parentElement.parentElement;
+      const tinta = caixa && caixa.querySelector('svg path');
+      const cor = tinta ? getComputedStyle(tinta).fill : '';
+      return { valor, moeda: /80,\s*175,\s*149/.test(cor) ? 'USDT' : '' };
+    } catch (x) { return null; }
+  }
+
   function enviar(motivo) {
     clearTimeout(espera);
     espera = null;
@@ -50,6 +64,7 @@
       tipo: 'duel-pagina',
       pagina: 'duel:' + (filtroTodas ? 'todas' : 'abertas'),
       respostas,
+      saldo: respostas.length ? saldo() : null,
       diag: { motivo, respostas: respostas.length, total, filtroTodas, clicouTodas, vis: document.visibilityState },
     }).catch(() => { /* extensão recarregada no meio: a próxima leitura pega de novo */ });
   }

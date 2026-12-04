@@ -10,7 +10,7 @@
 // Variáveis (GitHub Secrets): TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, FIREBASE_SERVICE_ACCOUNT, FIREBASE_UID.
 // Para testar no PC: FIREBASE_EMAIL e FIREBASE_PASSWORD no lugar da conta de serviço.
 import { pathToFileURL } from 'node:url';
-import { localDate } from './comum.mjs';
+import { localDate, diaDoLimite } from './comum.mjs';
 import { signIn, openRestStore } from './firestore-rest.mjs';
 import { describe } from './cloudbet.mjs';
 import {
@@ -25,13 +25,17 @@ const SEMANA = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'qui
 const diaTxt = (iso) => `${SEMANA[new Date(iso + 'T12:00:00Z').getUTCDay()]}, ${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
 const quando = (at, now) => { const d = dataHora(at); return (localDate(at) === localDate(now) ? '' : `em ${d.data} `) + `às ${d.hora}`; };
 
+// Casas da extensão do Chrome (chave do estado "<casa>:<conta>").
+export const EXTENSAO = new Set(['stake', 'duel', 'weiss', 'betrebels', 'melbet', 'mystake', 'marathonbet']);
 // Contas com coletor automático e a última verificação de cada uma (monitor/state["<casa>:<conta>"].at).
 export function collectors(accounts, state) {
   const out = [];
   for (const acc of accounts || []) {
     if (!acc || !(acc.collector === 'api' || acc.collector === 'robo')) continue;
+    // Casas lidas pela extensão do Chrome só são lidas quando o Lucas pede: nunca contam como "parado", mesmo numa
+    // conta antiga com coletor "robo" (Stake da fase 4).
     const at = Math.max(0, ...Object.entries(state || {})
-      .filter(([k, v]) => k.endsWith(':' + acc.id) && v && Number(v.at) > 0).map(([, v]) => Number(v.at)));
+      .filter(([k, v]) => k.endsWith(':' + acc.id) && !EXTENSAO.has(k.split(':')[0]) && v && Number(v.at) > 0).map(([, v]) => Number(v.at)));
     if (at > 0) out.push({ acc, at }); // conta que nunca rodou não entra (ex.: casa do robô antes da fase 4)
   }
   return out;
@@ -64,8 +68,9 @@ function bancaBloco({ banks, bank, weekBets, dia, limits, multi }) {
     linhas.push(`Semana: ${brlS(p)} (${uS(pu)}) em ${plural(semana.length, 'aposta liquidada', 'apostas liquidadas')}`);
   }
   const L = limits || {}, stops = [];
-  if (Number(L.stopDay) > 0) stops.push(`stop do dia ${uA(lossU(banks, hoje))} de ${uA(L.stopDay)}`);
-  if (Number(L.stopWeek) > 0) stops.push(`da semana ${uA(lossU(banks, mine.filter((b) => b.date >= ws && b.date <= dia)))} de ${uA(L.stopWeek)}`);
+  // Limites pela hora da aposta (a ficha do coletor leva a data do jogo).
+  if (Number(L.stopDay) > 0) stops.push(`stop do dia ${uA(lossU(banks, mine.filter((b) => diaDoLimite(b) === dia)))} de ${uA(L.stopDay)}`);
+  if (Number(L.stopWeek) > 0) stops.push(`da semana ${uA(lossU(banks, mine.filter((b) => diaDoLimite(b) >= ws && diaDoLimite(b) <= dia)))} de ${uA(L.stopWeek)}`);
   if (stops.length) linhas.push('Perdas: ' + stops.join(' · '));
   return linhas.join('\n');
 }
@@ -137,7 +142,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, deps
   // 23h de Brasília; se o GitHub atrasar e passar da meia-noite, continua sendo o resumo do dia que acabou.
   const dia = localDate(now - 3 * H);
   const [limits, banksDoc, review] = await Promise.all([store.setting('limits'), store.setting('banks'), store.betsToReview()]);
-  const weekBets = await store.betsBetweenDates(weekStart(dia), dia);
+  const weekBets = await store.betsBetweenDates(weekStart(dia), '9999-12-31');
   const conferir = review.filter((b) => !b.deletedAt).length;
   await tg.send(resumoMessage({ dia, banksDoc, weekBets, limits, conferir, accounts, state, now }));
   log(`Resumo do dia enviado (${plural(weekBets.filter((b) => !b.deletedAt && b.date === dia).length, 'aposta', 'apostas')} no dia).`);

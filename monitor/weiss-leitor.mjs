@@ -15,6 +15,7 @@
 // Status (pelos filtros da página): Aberto = 0, 3, 10, 17, 20; Ganhou = 1, 8, 21; Perdida = 2; Cashout = 4, 18.
 // Cassino nunca vem nessas respostas; turfe e galgos são contados e ignorados.
 import { sportLabel } from './cloudbet.mjs';
+import { msDe } from './comum.mjs';
 
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const txt = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
@@ -85,6 +86,7 @@ export function converter(resumo, detalhe, nomes = {}) {
     sportKey: esportes[s.sportId] || '',
     competition: txt(torneios[s.champId]),
     odd: num(s.price),
+    inicio: msDe(s.eventDate || s.startDate || s.eventStartDate),
   }));
   if (pernas.some((l) => TURFE.test(l.sportKey))) return { ignorar: 'turfe' };
   const stake = num(a.totalStake);
@@ -97,6 +99,12 @@ export function converter(resumo, detalhe, nomes = {}) {
   const sportKey = comum('sportKey');
   const out = { extId: id, placedAt, odd, currency: moeda(a.currency), stake, payout: r.payout, status: r.status,
     sport: sportKey ? sportLabel(sportKey) : '', competition: comum('competition') };
+  // Data do jogo (na múltipla, o último jogo). Só vem no detalhe da aposta: sem ele, pode chegar numa leitura seguinte.
+  const inicios = pernas.map((l) => l.inicio).filter((t) => t > 0);
+  const inicioResumo = msDe(a.eventDate || a.startDate);
+  if (inicios.length) out.eventAt = Math.max(...inicios);
+  else if (inicioResumo) out.eventAt = inicioResumo;
+  else if (!detalhe) out.dataDepois = true;
   const multipla = (pernas.length > 1 && jogos.size > 1) || (!pernas.length && Number(a.type) > 0);
   if (multipla) {
     out.kind = 'multipla';

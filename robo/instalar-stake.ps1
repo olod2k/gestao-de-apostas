@@ -30,6 +30,8 @@ if ((Resolve-Path $origem).Path -ne (Resolve-Path $base).Path) {
     Copy-Item (Join-Path $PSScriptRoot '*.ps1') $destRobo -Force
     Copy-Item (Join-Path $PSScriptRoot 'extensao\*') $destExtensao -Recurse -Force
 }
+# Sobra da extensão 1.x (janela "Leitura de apostas"; a 2.0 só lê quando o Lucas pede).
+Remove-Item (Join-Path $destExtensao 'leitura.html') -Force -ErrorAction SilentlyContinue
 $node = (Get-Command node.exe -ErrorAction SilentlyContinue).Source
 if (-not $node) { $node = Join-Path $env:ProgramFiles 'nodejs\node.exe' }
 if (-not (Test-Path $node)) { throw 'Node.js não encontrado. Instale a versão LTS em nodejs.org e rode de novo.' }

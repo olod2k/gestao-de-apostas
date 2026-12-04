@@ -33,7 +33,7 @@ const menu = { url: MENU, corpo: JSON.stringify({ sports: [{ id: 66, iconName: '
 test('leitor: aposta só com o resumo da lista (sem mercado) e com o detalhe (mercado, esporte e campeonato)', () => {
   const so = lerApostasWeiss([lista([resumo()])]);
   assert.deepEqual(so.bets, [{ extId: '7000000001', placedAt: Date.parse(QUANDO), odd: 1.9, currency: 'USDT', stake: 10, payout: 19, status: 'win',
-    sport: '', competition: '', event: 'Grêmio x Internacional', market: '' }]);
+    sport: '', competition: '', dataDepois: true, event: 'Grêmio x Internacional', market: '' }]);
   assert.deepEqual(so.semDetalhe, ['7000000001']);
   assert.equal(so.maisPaginas, false);
 

@@ -7,20 +7,24 @@
 </head>
 <body>
   <h1>Gestão de Apostas · Leitor de apostas</h1>
-  <p class="dica">A extensão só lê o que a página da casa mostra: não aposta, não saca, não muda nada.</p>
+  <p class="dica">Só lê quando você pede: quando você abre Minhas apostas de uma casa, ou no botão abaixo. Não aposta, não saca, não muda nada.</p>
   <section class="auto">
     <button id="tudo" class="principal">Ler todas as casas agora</button>
-    <label class="opcao"><input type="checkbox" id="auto"> Ler sozinha ao abrir o Chrome, a cada 3 horas e às 22h45</label>
-    <p class="dica">E sempre que você abre Minhas apostas da Stake, da Duel ou da Weiss, ela lê o que a página mostra.</p>
-    <p id="auto-info" class="dica"></p>
+    <p id="leitura-info" class="dica"></p>
     <p id="aviso" class="erro" hidden></p>
   </section>
   <div id="casas"></div>
+  <div id="aprendendo"></div>
   <p id="programa" class="diag"></p>
 
   <template id="modelo">
     <section class="casa">
       <h2 class="titulo"></h2>
+      <div class="endereco" hidden>
+        <p class="dica end-texto"></p>
+        <button class="usar">Usar esta aba como Melbet</button>
+        <p class="erro end-erro" hidden></p>
+      </div>
       <button class="ler"></button>
       <p class="dica como"></p>
 
@@ -42,6 +46,13 @@
         <button class="gravar principal">Está certo: gravar no app</button>
         <button class="descartar">Descartar</button>
       </div>
+    </section>
+  </template>
+  <template id="modelo-aprender">
+    <section class="casa">
+      <h2 class="titulo"></h2>
+      <p class="dica como"></p>
+      <p class="quando"></p>
     </section>
   </template>
   <script src="popup.js"></script>

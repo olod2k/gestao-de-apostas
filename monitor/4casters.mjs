@@ -20,7 +20,7 @@
 // MONITOR_MODO: vazio (tarefa agendada), "simular" (instalador: mostra o que faria, sem gravar) ou "confirmar"
 // (instalador: o Lucas conferiu a simulação; grava). Na primeira vez a tarefa agendada também só simula.
 import { pathToFileURL } from 'node:url';
-import { runCollector, makeRates } from './comum.mjs';
+import { runCollector, makeRates, msDe, idFixo, localDate } from './comum.mjs';
 import { signIn, openRestStore } from './firestore-rest.mjs';
 import { openAvisos, avisosDaColeta } from './avisos.mjs';
 import { sportLabel, describe as descreverComum, isGrave as graveComum } from './cloudbet.mjs';
@@ -206,10 +206,23 @@ export function montarApostas(linhas) {
       sport: jogo && jogo.sport ? sportLabel(txt(jogo.sport).toLowerCase().replace(/\s+/g, '-')) : '',
       competition: txt(jogo && jogo.league), odd, currency: MOEDA, stake: Number(risco.toFixed(8)), payout: retorno, status,
       marca: `${ps.length}p${valor.toFixed(2)}`, oddExata: true,
+      eventAt: (jogo && msDe(jogo.start || jogo.startTime || jogo.gameStart || jogo.startDate || jogo.date)) || undefined, // hora do jogo
       review: revisar || !event || undefined,
     });
   }
   return { bets, ignoradas, lidas: bets.length + Object.values(ignoradas).reduce((s, v) => s + v, 0) };
+}
+
+// Datas dos jogos de todas as ordens desde a abertura da conta → { idDaFicha: 'AAAA-MM-DD' } (correção das fichas
+// antigas, corrigir-datas.mjs). Só lê.
+export async function datasDosJogos(client, house) {
+  const me = (await client.me()) || {};
+  const user = me.user || me;
+  const desde = Number.isFinite(Date.parse(user.createdAt)) ? new Date(Date.parse(user.createdAt) - 864e5).toISOString() : DESDE_PADRAO;
+  const { linhas } = await lerLiquidadas(client, desde);
+  const abertas = (await client.casadas()) || {};
+  const { bets } = montarApostas([...(Array.isArray(abertas.matchedBets) ? abertas.matchedBets : []), ...linhas]);
+  return Object.fromEntries(bets.filter((b) => b.eventAt > 0).map((b) => [idFixo(house, b.extId), localDate(b.eventAt)]));
 }
 
 /* ------------------------------------------------------------------
@@ -311,6 +324,11 @@ async function coletar(env, deps, { log, modo, avisos }) {
     return 0;
   }
   log(`${primeira ? 'Primeira importação. ' : ''}4casters: ${partes.join(' · ')}.`);
+  // Datas dos jogos das fichas da 4casters, para a correção das fichas antigas (corrigir-datas.mjs).
+  if (env.MONITOR_PASTA || env.LOCALAPPDATA) {
+    const { arquivoDatas, guardarDatasJogos } = await import('./datas.mjs');
+    guardarDatasJogos(arquivoDatas(env.MONITOR_PASTA || (await import('node:path')).join(env.LOCALAPPDATA, 'GestaoApostas')), n.datasJogo);
+  }
 
   if (avisos) {
     let texto = null;

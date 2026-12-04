@@ -12,6 +12,8 @@
 //   balances                      saldo, se a página trouxer
 // Cassino nunca vem nessas listas. Turfe é contado e ignorado.
 
+import { msDe } from './comum.mjs';
+
 export const LISTAS_ATIVAS = ['activeSportBets', 'activeSwishBetList', 'activeSportsbookXMultiBetList', 'activeRacingBets'];
 export const LISTAS = ['sportBetList', ...LISTAS_ATIVAS];
 
@@ -57,6 +59,8 @@ export function evento(fx) {
   const p = nome.split(/\s+-\s+/);
   return p.length === 2 && p[0] && p[1] ? `${p[0]} x ${p[1]}` : nome;
 }
+// Hora do jogo: fixture.data.startTime (partida ou torneio longo).
+const inicioDe = (fx) => msDe(fx && ((fx.data && fx.data.startTime) || fx.startTime));
 const esporte = (fx) => txt(fx && fx.tournament && fx.tournament.category && fx.tournament.category.sport && fx.tournament.category.sport.name);
 const torneio = (fx) => txt(fx && fx.tournament && fx.tournament.name);
 const juntar = (mercado, selecao) => (mercado && selecao ? `${mercado}: ${selecao}` : mercado || selecao);
@@ -65,7 +69,7 @@ const juntar = (mercado, selecao) => (mercado && selecao ? `${mercado}: ${seleca
 function pernaEsporte(o) {
   const fx = o.fixture || null;
   return { fixture: fx && fx.id, event: evento(fx), market: juntar(txt(o.market && o.market.name), txt(o.outcome && o.outcome.name)),
-    sport: esporte(fx), competition: torneio(fx), odd: num(o.odds) };
+    sport: esporte(fx), competition: torneio(fx), odd: num(o.odds), inicio: inicioDe(fx) };
 }
 function pernaJogador(o) {
   const mo = o.outcome || {};
@@ -75,14 +79,15 @@ function pernaJogador(o) {
   const stat = txt(mo.market && mo.market.stat && mo.market.stat.name);
   const quem = txt(mo.competitor && mo.competitor.name) || txt(mo.name);
   const market = [quem, linha, mo.line != null ? String(mo.line) : '', stat].filter(Boolean).join(' ');
-  return { fixture: (fx && fx.id) || game.id, event: evento(fx) || evento(game), market, sport: esporte(fx), competition: torneio(fx), odd: num(o.odds) };
+  return { fixture: (fx && fx.id) || game.id, event: evento(fx) || evento(game), market, sport: esporte(fx), competition: torneio(fx), odd: num(o.odds),
+    inicio: inicioDe(fx) || inicioDe(game) };
 }
 function pernaCruzada(o) {
   const fx = o._fixture && o._fixture.name !== undefined ? o._fixture : null;
   const preco = (Array.isArray(o.prices) && o.prices[0]) || {};
   if (!fx) return { fixture: (o._fixture && o._fixture.id) || o.id, event: '', market: '', sport: '', competition: '', odd: num(preco.odds), incompleta: true };
   return { fixture: fx.id, event: evento(fx), market: juntar(txt(o._market && o._market.name), txt(preco.outcome && preco.outcome.name)),
-    sport: esporte(fx), competition: torneio(fx), odd: num(preco.odds) };
+    sport: esporte(fx), competition: torneio(fx), odd: num(preco.odds), inicio: inicioDe(fx) };
 }
 
 // Resultado no formato do app a partir do status e do retorno real (payout = retorno total na moeda da casa).
@@ -139,6 +144,9 @@ export function converter(tipo, bet, iid) {
   const comum = (k) => { const v = new Set(pernas.map((l) => l[k]).filter(Boolean)); return v.size === 1 ? [...v][0] : ''; };
   const out = { extId: id, placedAt, odd, currency: txt(bet.currency).toUpperCase() || 'BRL', stake: amount, payout: r.payout, status: r.status,
     sport: comum('sport'), competition: comum('competition') };
+  // Data do jogo (na múltipla, o último jogo).
+  const inicios = pernas.map((l) => l.inicio).filter((t) => t > 0);
+  if (inicios.length) out.eventAt = Math.max(...inicios);
   // Com boost, a odd que vale é a da casa (também na ficha que o Lucas fez com a odd de antes); a original só ajuda a
   // achar essa ficha. Devolvida fica com a odd que o Lucas escreveu.
   if (boost || r.oddPaga) {

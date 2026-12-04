@@ -13,6 +13,7 @@
 //                    desc: { type: "match", competitors: [{name}, {name}], sport: {name: "Soccer"}, tournament: {name} } }] }
 // Saldo não vem nessa lista. Cassino nunca vem nela; turfe e galgos são contados e ignorados.
 import { sportLabel } from './cloudbet.mjs';
+import { msDe } from './comum.mjs';
 
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const txt = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
@@ -57,6 +58,7 @@ function perna(s) {
     sportRaw: txt(d.sport && d.sport.name),
     competition: txt(d.tournament && d.tournament.name),
     odd: num(s && s.k),
+    inicio: msDe(d.scheduled), // hora do jogo
   };
 }
 
@@ -99,6 +101,9 @@ export function converter(a, moedaPadrao = 'USD') {
   const comum = (k) => { const v = new Set(pernas.map((l) => l[k]).filter(Boolean)); return v.size === 1 ? [...v][0] : ''; };
   const out = { extId: id, placedAt, odd, currency: moeda(a.currency, moedaPadrao), stake, payout: r.payout, status: r.status,
     sport: comum('sport'), competition: comum('competition') };
+  // Data do jogo (na múltipla, o último jogo).
+  const inicios = pernas.map((l) => l.inicio).filter((t) => t > 0);
+  if (inicios.length) out.eventAt = Math.max(...inicios);
   if (pernas.length > 1 && jogos.size > 1) {
     // Múltipla: igual ao app ("Múltipla" no evento e as seleções no mercado).
     out.kind = 'multipla';

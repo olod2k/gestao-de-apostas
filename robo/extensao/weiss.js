@@ -42,6 +42,25 @@
     return null;
   }
 
+  // Número escrito na página ("R$ 1.234,56", "0.00") → número. Só lê.
+  function numero(t) {
+    let s = String(t || '').replace(/[^\d.,-]/g, '');
+    if (!/\d/.test(s)) return NaN;
+    const v = s.lastIndexOf(','), p = s.lastIndexOf('.');
+    if (v > -1 && p > -1) s = v > p ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+    else if (v > -1) s = s.split(',').length === 2 && /,\d{1,2}$/.test(s) ? s.replace(',', '.') : s.replace(/,/g, '');
+    return Number(s);
+  }
+  // Saldo do topo da página. Weiss: carteira (moeda da conta); Betrebels: #UserBalance, em reais.
+  function saldo() {
+    try {
+      const e = casa === 'betrebels' ? document.querySelector('#UserBalance') : document.querySelector('.auth-wallet__balance-amount');
+      const valor = e ? numero(e.textContent) : NaN;
+      if (!Number.isFinite(valor)) return null;
+      return { valor, moeda: casa === 'betrebels' || /R\$/.test(e.textContent || '') ? 'BRL' : '' };
+    } catch (x) { return null; }
+  }
+
   function enviar(motivo) {
     clearTimeout(espera);
     espera = null;
@@ -53,6 +72,7 @@
       tipo: casa + '-pagina',
       pagina: casa + ':' + (passo ? 'processadas' : 'abertas'),
       respostas: respostas.length && menu ? [menu, ...respostas] : respostas,
+      saldo: respostas.length ? saldo() : null,
       diag: { motivo, respostas: respostas.length, listas, menu: !!menu, cliques: passo, vis: document.visibilityState },
     }).catch(() => { /* extensão recarregada no meio: a próxima leitura pega de novo */ });
   }

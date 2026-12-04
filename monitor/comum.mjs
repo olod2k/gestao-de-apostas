@@ -4,6 +4,9 @@
 //   { extId, placedAt, event, market, sport, odd, currency, stake, payout, status, review? }
 //   - extId: ID da aposta na casa
 //   - placedAt: hora em que a aposta foi feita (ms)
+//   - eventAt (opcional): hora do jogo (ms); na múltipla, a do último jogo (dataDepois: true = pode vir numa leitura seguinte). A ficha nova leva a data do jogo (pedido do
+//     Lucas, dez/2026); sem ela, a data da aposta. O createdAt continua sendo a hora da aposta (unidade da banca e
+//     limites do dia/semana pela hora da aposta).
 //   - stake e payout: na moeda da casa; payout = retorno total (0 enquanto pendente)
 //   - status: resultado no formato do app (pendente | win | loss | halfwin | halfloss | void | cashout)
 //   - review: true quando o leitor já sabe que a ficha precisa ser conferida
@@ -41,6 +44,25 @@ export function shiftDate(iso, days) {
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
+// Hora de um campo das casas: segundos ou milissegundos (número ou texto) ou data em texto. 0 quando não dá.
+export function msDe(v) {
+  if (v === null || v === undefined || v === '') return 0;
+  const n = Number(v);
+  if (Number.isFinite(n)) return n > 1e12 ? Math.round(n) : n > 1e8 ? Math.round(n * 1000) : 0;
+  const t = Date.parse(String(v));
+  return Number.isFinite(t) ? t : 0;
+}
+// Dia que conta para os limites (stop do dia/semana): o da aposta. Como no app (limitDay no index.html): o menor entre
+// a data da ficha e o dia do createdAt (ficha feita depois, à mão ou importada, fica com a data dela; ficha do coletor
+// com o jogo daqui a dias conta no dia em que a aposta foi feita).
+export function diaDoLimite(b) {
+  const c = Number(b && b.createdAt);
+  const d = c > 0 ? localDate(c) : '';
+  const f = (b && b.date) || '';
+  return d && f ? (d < f ? d : f) : f || d;
+}
+// Data da ficha nova: a do jogo, ou a da aposta quando a casa não diz quando é o jogo.
+export const dataDaFicha = (b) => localDate(b.eventAt > 0 ? b.eventAt : b.placedAt);
 const dayDiff = (a, b) => Math.round((Date.parse(a + 'T12:00:00Z') - Date.parse(b + 'T12:00:00Z')) / 864e5);
 
 // Igual ao splitEvent do app: "A x B", "A vs B", "A v B" → team1/team2/teams.
@@ -113,6 +135,8 @@ export function sameHouse(a, b) {
   return !!x && !!y && (x === y || x.startsWith(y) || y.startsWith(x));
 }
 export const slug = (s) => houseKey(s) || 'casa';
+// ID fixo da ficha criada por um coletor: ext-<casa>-<ID na casa>.
+export const idFixo = (house, extId) => `ext-${slug(house)}-${String(extId).replace(/\//g, '_')}`;
 
 const STOP = new Set(['club', 'clube', 'the', 'and', 'esporte', 'sport', 'sports', 'futebol', 'football', 'calcio']);
 const tokens = (s) => normText(s).split(' ').filter((w) => w.length >= 3 && !STOP.has(w));
@@ -165,8 +189,9 @@ export function pareceMultipla(ficha, b) {
 
 // Várias candidatas e a regra "mais-parecida" (robô, para não duplicar na importação): fica a de odd, stake e data
 // mais próximas; a ficha recebe o selo "conferir".
-export function maisParecida(cands, odd, stake, date) {
-  const nota = (d) => Math.abs(Number(d.odd) - odd) / odd + (stake > 0 ? Math.abs(Number(d.stake) - stake) / stake : 0) + 0.05 * Math.abs(dayDiff(d.date, date));
+export function maisParecida(cands, odd, stake, date, date2 = date) {
+  const dias = (d) => Math.min(Math.abs(dayDiff(d.date, date)), Math.abs(dayDiff(d.date, date2)));
+  const nota = (d) => Math.abs(Number(d.odd) - odd) / odd + (stake > 0 ? Math.abs(Number(d.stake) - stake) / stake : 0) + 0.05 * dias(d);
   return cands.slice().sort((a, b) => nota(a) - nota(b) || (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0))[0];
 }
 
@@ -189,13 +214,16 @@ const dec = (v) => { const [s, id] = String(v || '').split('|'); return { s, id:
 //   - oddOriginal (Stake): odd antes do boost, só para achar a ficha do Lucas feita com ela.
 const statusVisto = (b) => (b.marca != null && b.marca !== '' ? `${b.status}~${b.marca}` : b.status);
 export async function runCollector({ key, account, bets, balance, store, rate, state, source = 'api', duvida = 'nova', now = Date.now(), extra = null }) {
-  const n = { novas: 0, casadas: 0, conferir: 0, atualizadas: 0, adiadas: 0, ignoradas: 0, mercados: 0, semMercado: 0, saldo: false, eventos: [] };
+  const n = { novas: 0, casadas: 0, conferir: 0, atualizadas: 0, adiadas: 0, ignoradas: 0, mercados: 0, semMercado: 0, datas: 0, saldo: false, eventos: [], datasJogo: {} };
   state = state || await store.state();
   const seen = Object.assign({}, (state[key] && state[key].seen) || {});
   // Fichas do coletor criadas sem mercado (Weiss: o mercado só chega quando a aposta é aberta na lista). Quando ele
   // aparecer numa leitura seguinte, entra na ficha, se ela ainda estiver sem mercado.
   const faltaMercado = Object.assign({}, (state[key] && state[key].faltaMercado) || {});
-  const fixedId = (extId) => `ext-${slug(account.house)}-${String(extId).replace(/\//g, '_')}`;
+  // Fichas do coletor criadas sem a data do jogo (Weiss: só vem no detalhe da aposta): quando ela aparecer, a ficha
+  // passa para a data do jogo, se o Lucas não tiver mudado a data.
+  const faltaData = Object.assign({}, (state[key] && state[key].faltaData) || {});
+  const fixedId = (extId) => idFixo(account.house, extId);
   const rateOrNull = async (b) => {
     try { return { r: await rate(b.currency, b.placedAt) }; }
     catch (e) { if (e instanceof TransientError) return null; throw e; }
@@ -283,7 +311,7 @@ export async function runCollector({ key, account, bets, balance, store, rate, s
   // Apostas novas: casa com ficha existente ou cria a ficha do coletor.
   if (fresh.length) {
     fresh.sort((a, b) => a.placedAt - b.placedAt);
-    const dates = fresh.map((b) => localDate(b.placedAt)).sort();
+    const dates = fresh.flatMap((b) => [localDate(b.placedAt), dataDaFicha(b)]).sort();
     const pool = (await store.betsBetweenDates(shiftDate(dates[0], -1), shiftDate(dates[dates.length - 1], 1)))
       .filter((d) => !d.extId && !d.deletedAt && !String(d.id).startsWith('ext-') && sameHouse(d.bookie, account.house));
     const claimed = new Set();
@@ -291,19 +319,21 @@ export async function runCollector({ key, account, bets, balance, store, rate, s
       const got = await rateOrNull(b);
       if (!got) { n.adiadas++; continue; } // cotação fora do ar agora: tenta de novo na próxima
       const r = got.r;
-      const date = localDate(b.placedAt), ev = splitEvent(b.event);
+      // Data do jogo na ficha nova; o casamento aceita ficha com a data da aposta ou a do jogo (a até 1 dia).
+      const date = dataDaFicha(b), datePlaced = localDate(b.placedAt), ev = splitEvent(b.event);
+      const pertoNaData = (d) => Math.abs(dayDiff(d.date, datePlaced)) <= 1 || Math.abs(dayDiff(d.date, date)) <= 1;
       // Valor exato em R$ pela cotação da hora da aposta, sem arredondar.
       const stake = r ? b.stake * r : 0;
       const cashout = b.status === 'cashout' && r ? b.payout * r : undefined;
       const orig = { currency: b.currency, stake: b.stake, payout: b.payout, rate: r || null };
       const multi = b.kind === 'multipla';
-      let parecidas = pool.filter((d) => !claimed.has(d.id) && Math.abs(dayDiff(d.date, date)) <= 1 && oddCombina(d, b) &&
+      let parecidas = pool.filter((d) => !claimed.has(d.id) && pertoNaData(d) && oddCombina(d, b) &&
         (multi ? pareceMultipla(d, b) : sameEvent(d, ev)));
       // Múltipla: ficha que é múltipla ganha da ficha simples de um dos jogos.
       if (multi && parecidas.some(fichaMultipla)) parecidas = parecidas.filter(fichaMultipla);
       const cands = narrow(parecidas, b.odd, stake, b.status);
       const emDuvida = cands.length > 1;
-      const escolhida = cands.length === 1 ? cands[0] : emDuvida && duvida === 'mais-parecida' ? maisParecida(cands, b.odd, stake, date) : null;
+      const escolhida = cands.length === 1 ? cands[0] : emDuvida && duvida === 'mais-parecida' ? maisParecida(cands, b.odd, stake, datePlaced, date) : null;
 
       if (escolhida) {
         const d = escolhida;
@@ -347,6 +377,7 @@ export async function runCollector({ key, account, bets, balance, store, rate, s
       if (cands.length > 1 || !r || b.review) { bet.review = 'conferir'; n.conferir++; }
       store.create(bet);
       if (!bet.market) faltaMercado[b.extId] = 1;
+      if (b.dataDepois && !(b.eventAt > 0)) faltaData[b.extId] = 1; // o leitor avisa que a data do jogo pode vir depois
       seen[b.extId] = enc(statusVisto(b), '');
       n.novas++;
       n.eventos.push({ tipo: 'nova', conferir: !!bet.review, ficha: bet });
@@ -365,6 +396,26 @@ export async function runCollector({ key, account, bets, balance, store, rate, s
     });
   }
 
+  // Data do jogo que faltava em ficha do coletor: só se a ficha ainda está com a data da aposta (o Lucas não mexeu).
+  const comData = bets.filter((b) => b.eventAt > 0 && faltaData[b.extId] && seen[b.extId]);
+  if (comData.length) {
+    const ids = comData.map((b) => { const { id } = dec(seen[b.extId]); return id === '-' ? null : id || fixedId(b.extId); });
+    const docs = await store.getBets(ids.filter(Boolean));
+    comData.forEach((b, i) => {
+      const d = ids[i] && docs.get(ids[i]);
+      const nova = dataDaFicha(b);
+      if (d && !d.deletedAt && d.date === localDate(b.placedAt) && d.date !== nova) { store.update(ids[i], { date: nova, updatedAt: now }); n.datas++; }
+      if (!ids[i] || d) delete faltaData[b.extId];
+    });
+  }
+
+  // Datas dos jogos das fichas criadas pelo coletor (para a correção das fichas antigas, robo/corrigir-datas.ps1).
+  for (const b of bets) {
+    if (!(b.eventAt > 0) || !seen[b.extId]) continue;
+    const { id } = dec(seen[b.extId]);
+    if (!id) n.datasJogo[fixedId(b.extId)] = dataDaFicha(b);
+  }
+
   // Saldo: grava só quando muda.
   if (balance && Number.isFinite(balance.amount)) {
     const old = await store.balance(account.id);
@@ -376,7 +427,8 @@ export async function runCollector({ key, account, bets, balance, store, rate, s
 
   n.semMercado = Object.keys(faltaMercado).length;
   // "at" também serve para o alerta de coletor parado (fase 3).
-  store.saveState(key, Object.assign({}, extra || {}, { at: now, full: true, seen }, Object.keys(faltaMercado).length ? { faltaMercado } : {}));
+  store.saveState(key, Object.assign({}, extra || {}, { at: now, full: true, seen }, Object.keys(faltaMercado).length ? { faltaMercado } : {},
+    Object.keys(faltaData).length ? { faltaData } : {}));
   await store.commit();
   return n;
 }

@@ -9,7 +9,7 @@
 // - avisos no Telegram (só no PC, fase 3): TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID e MONITOR_AVISOS_ARQUIVO.
 // A conta vem de Banca e dados → Contas monitoradas (casa "Cloudbet", coletor "API oficial").
 import { pathToFileURL } from 'node:url';
-import { runCollector, makeRates, splitEvent, FINAL } from './comum.mjs';
+import { runCollector, makeRates, splitEvent, FINAL, msDe, idFixo, localDate } from './comum.mjs';
 import { LoginError, FirestoreRestError, signIn, openRestStore } from './firestore-rest.mjs';
 import { openAvisos, avisosDaColeta } from './avisos.mjs';
 
@@ -141,7 +141,9 @@ export function eventInfo(j) {
   const event = h && a ? `${h} x ${a}` : String(j.name || '').trim();
   if (!event) return null;
   const ev = splitEvent(event);
-  return { event, team1: ev.team1, team2: ev.team2, sport: (j.sport && j.sport.key) || '', competition: (j.competition && j.competition.name) || '' };
+  const startAt = msDe(j.startTime || j.cutoffTime); // hora do jogo (cutoffTime = fim das apostas, o começo do jogo)
+  return Object.assign({ event, team1: ev.team1, team2: ev.team2, sport: (j.sport && j.sport.key) || '', competition: (j.competition && j.competition.name) || '' },
+    startAt ? { startAt } : {});
 }
 
 // Aposta da Cloudbet (API v4) → contrato comum (comum.mjs). "info" é o jogo (eventInfo), que pode faltar.
@@ -165,10 +167,32 @@ export function mapBet(b, info = null) {
   return {
     extId: String(b.betId), placedAt, event: info ? info.event : '', competition: info ? info.competition : '',
     market, sport: sportLabel((info && info.sport) || String(sel.marketUrl || '').split('.')[0]),
-    odd, currency: String(b.currency || '').toUpperCase(), stake, payout, status,
+    odd, currency: String(b.currency || '').toUpperCase(), stake, payout, status, eventAt: (info && info.startAt) || undefined,
     // Sem o nome do jogo: entra com "conferir". Registro de cashout separado só atualiza ficha que já existe.
     review: !info || undefined, onlyUpdate: cashoutType || undefined,
   };
+}
+
+// Datas dos jogos de todas as apostas dos últimos 90 dias → { idDaFicha: 'AAAA-MM-DD' } (correção das fichas antigas,
+// corrigir-datas.mjs). Só lê: uma consulta ao feed por jogo.
+export async function datasDosJogos(client, house) {
+  const raw = await readHistory(client, {}, false);
+  const out = {}, jogos = new Map();
+  for (const r of raw) {
+    const sel = r.selection || (Array.isArray(r.selections) && r.selections.length === 1 ? r.selections[0] : null);
+    if (!r.betId || !sel || !sel.eventId || r.betType === 'CASHOUT') continue;
+    const eid = String(sel.eventId);
+    if (!jogos.has(eid)) {
+      let j = null;
+      try { j = await client.event(eid, String(sel.marketUrl || '').split('/')[0]); } catch (e) {
+        if (!(e instanceof CloudbetError) || e.status === 0 || e.status === 429 || e.status >= 500) throw e;
+      }
+      jogos.set(eid, eventInfo(j));
+    }
+    const info = jogos.get(eid);
+    if (info && info.startAt) out[idFixo(house, r.betId)] = localDate(info.startAt);
+  }
+  return out;
 }
 
 async function readBalance(client, wanted) {
@@ -295,6 +319,11 @@ async function collect(env, deps, { log, key, sa, uid, login, avisos }) {
   try { balance = await readBalance(client, account.currency); } catch (e) { log('Saldo não lido: ' + describe(e) + '.'); }
 
   const n = await runCollector({ key: stateKey, account, bets, balance, store, state, rate: deps.rate || makeRates(deps.fetch), source: 'api', now: deps.now });
+  // No PC: datas dos jogos das fichas da Cloudbet, para a correção das fichas antigas (corrigir-datas.mjs).
+  if (env.MONITOR_PASTA || env.LOCALAPPDATA) {
+    const { arquivoDatas, guardarDatasJogos } = await import('./datas.mjs');
+    guardarDatasJogos(arquivoDatas(env.MONITOR_PASTA || (await import('node:path')).join(env.LOCALAPPDATA, 'GestaoApostas')), n.datasJogo);
+  }
   const parts = [`${raw.length} lidas na casa`, `${n.novas} novas`, `${n.casadas} casadas com fichas existentes`, `${n.atualizadas} atualizadas`,
     `${n.conferir} para conferir`, `${n.adiadas} adiadas (sem cotação agora)`, `saldo ${n.saldo ? 'lido' : 'não lido'}`];
   Object.entries(skipped).forEach(([k, v]) => parts.push(`${v} ignoradas (${k})`));

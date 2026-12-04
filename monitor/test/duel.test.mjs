@@ -35,7 +35,7 @@ test('leitor: simples encerrada vira aposta do contrato (evento, mercado, odd, v
   assert.equal(r.total, 1);
   const b = r.bets[0];
   assert.deepEqual(b, { extId: '900000000000000001', placedAt: (T + 0.5) * 1000, odd: 1.9, currency: 'USD', stake: 10, payout: 19, status: 'win',
-    sport: 'Futebol', competition: 'Brasileiro Serie A', event: 'Grêmio x Internacional', market: 'Total: over 2.5' });
+    sport: 'Futebol', competition: 'Brasileiro Serie A', eventAt: (T + 3600) * 1000, event: 'Grêmio x Internacional', market: 'Total: over 2.5' });
 });
 
 test('leitor: resultado pelo status e pelo retorno real', () => {

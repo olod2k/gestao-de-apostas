@@ -1142,7 +1142,7 @@
             <div class="field"><label for="acc-name">Nome da conta</label><input type="text" id="acc-name" placeholder="Cloudbet principal"></div>
             <div class="field"><label for="acc-bank">Banca</label><select id="acc-bank"></select></div>
             <div class="field"><label for="acc-currency">Moeda da casa</label><select id="acc-currency"><option value="BRL">BRL (real)</option><option value="USDT">USDT</option><option value="USDC">USDC</option><option value="BTC">BTC</option><option value="ETH">ETH</option><option value="USD">USD</option><option value="EUR">EUR</option></select></div>
-            <div class="field"><label for="acc-collector">Coletor</label><select id="acc-collector"><option value="api">API oficial (Cloudbet, 4casters)</option><option value="robo">Robô no PC</option><option value="extensao">Extensão do Chrome (Stake, Duel, Weiss, Betrebels, MyStake)</option><option value="print">Print do bilhete</option></select></div>
+            <div class="field"><label for="acc-collector">Coletor</label><select id="acc-collector"><option value="api">API oficial (Cloudbet, 4casters)</option><option value="robo">Robô no PC</option><option value="extensao">Extensão do Chrome (Stake, Duel, Weiss, Betrebels, Melbet, MyStake, Marathonbet)</option><option value="print">Print do bilhete</option></select></div>
             <div class="form-actions"><button type="button" class="btn-primary" id="acc-save">Salvar conta</button><button type="button" class="btn-ghost" id="acc-cancel">Cancelar</button></div>
           </form>
           <p class="status-line" id="acc-status"></p>
@@ -1702,6 +1702,10 @@ function stats(list){
 const availableMonths = (list) => [...new Set(list.map(b => b.date ? b.date.slice(0,7) : null).filter(Boolean))].sort();
 function weekStartISO(){ const d = new Date(); const day = (d.getDay() + 6) % 7; d.setDate(d.getDate() - day); return isoOf(d); }
 function lossU(list){ const net = list.filter(b => b.result !== 'pendente').reduce((s,b) => s + uOf(b, b.profit), 0); return Math.max(0, -net); }
+// Dia que conta para os limites (stop do dia/semana): o da aposta, não o do jogo. Ficha do coletor leva a data do jogo
+// (que pode ser daqui a dias) e o createdAt é a hora da aposta; ficha feita à mão depois (ou importada) fica com a data
+// dela. Por isso o menor dos dois. Igual ao diaDoLimite do monitor/comum.mjs.
+function limitDay(b){ const c = Number(b.createdAt); const d = c > 0 ? isoOf(new Date(c)) : ''; return d && b.date ? (d < b.date ? d : b.date) : (b.date || d); }
 
 /* ============================================================
    NAVEGAÇÃO
@@ -2040,8 +2044,8 @@ function renderPainel(){
 function limitRows(S){
   const L = settings.limits, rows = [];
   const today = todayISO(), ws = weekStartISO();
-  if(L.stopDay > 0){ const u = lossU(S.filter(b => b.date === today)); rows.push({ label:'Stop-loss do dia', used:u, max:L.stopDay }); }
-  if(L.stopWeek > 0){ const u = lossU(S.filter(b => b.date && b.date >= ws && b.date <= today)); rows.push({ label:'Stop-loss da semana', used:u, max:L.stopWeek }); }
+  if(L.stopDay > 0){ const u = lossU(S.filter(b => limitDay(b) === today)); rows.push({ label:'Stop-loss do dia', used:u, max:L.stopDay }); }
+  if(L.stopWeek > 0){ const u = lossU(S.filter(b => { const d = limitDay(b); return d && d >= ws && d <= today; })); rows.push({ label:'Stop-loss da semana', used:u, max:L.stopWeek }); }
   return rows;
 }
 function renderPending(S){
@@ -2536,15 +2540,16 @@ function currentWarnings(){
   const stakeU = stakeReais() / uv;
   if(L.maxStake > 0 && stakeU > L.maxStake + 1e-9) out.push({ hot:true, text:`Stake de ${fmtNum(stakeU)}u passa do seu máximo de ${fmtNum(L.maxStake)}u.` });
   const list = live().filter(b => betBankId(b) === bankId && b.id !== editingId);
-  const date = $('f-data').value || todayISO();
+  // A ficha que está sendo feita conta no dia da aposta: hoje, ou a data dela se for de antes (aposta registrada depois).
+  const fd = $('f-data').value || todayISO(), date = fd < todayISO() ? fd : todayISO();
   if(L.stopDay > 0){
-    const used = lossU(list.filter(b => b.date === date));
+    const used = lossU(list.filter(b => limitDay(b) === date));
     if(used >= L.stopDay) out.push({ hot:true, text:`Stop-loss do dia atingido: ${fmtNum(used)}u de ${fmtNum(L.stopDay)}u perdidos.` });
     else if(used >= L.stopDay * .75) out.push({ hot:false, text:`Atenção: ${fmtNum(used)}u de ${fmtNum(L.stopDay)}u do stop-loss do dia já foram.` });
   }
   if(L.stopWeek > 0){
     const ws = weekStartISO(), td = todayISO();
-    const used = lossU(list.filter(b => b.date && b.date >= ws && b.date <= td));
+    const used = lossU(list.filter(b => { const d = limitDay(b); return d && d >= ws && d <= td; }));
     if(used >= L.stopWeek) out.push({ hot:true, text:`Stop-loss da semana atingido: ${fmtNum(used)}u de ${fmtNum(L.stopWeek)}u perdidos.` });
     else if(used >= L.stopWeek * .75) out.push({ hot:false, text:`Atenção: ${fmtNum(used)}u de ${fmtNum(L.stopWeek)}u do stop-loss da semana já foram.` });
   }
@@ -3205,9 +3210,9 @@ $('acc-new').addEventListener('click', () => openAccForm(null));
 $('acc-cancel').addEventListener('click', () => { $('acc-form').style.display = 'none'; accEditing = null; $('acc-status').textContent = ''; });
 $('acc-house').addEventListener('input', () => {
   if(accEditing) return;
-  // sugestão: Cloudbet e 4casters têm API oficial; Stake, Duel, Weiss, Betrebels e MyStake vão pela extensão do Chrome; as outras, pelo robô
+  // sugestão: Cloudbet e 4casters têm API oficial; Stake, Duel, Weiss, Betrebels, Melbet, MyStake e Marathonbet vão pela extensão do Chrome; as outras, pelo robô
   const casa = $('acc-house').value;
-  $('acc-collector').value = /cloudbet|4\s*casters/i.test(casa) ? 'api' : /stake|duel|weiss|bet\s*rebels/i.test(casa) ? 'extensao' : 'robo';
+  $('acc-collector').value = /cloudbet|4\s*casters/i.test(casa) ? 'api' : /stake|duel|weiss|bet\s*rebels|mel\s*bet|marathon/i.test(casa) ? 'extensao' : 'robo';
   if(!$('acc-name').dataset.touched) $('acc-name').value = $('acc-house').value.trim() ? $('acc-house').value.trim() + ' principal' : '';
 });
 $('acc-name').addEventListener('input', () => { $('acc-name').dataset.touched = '1'; });

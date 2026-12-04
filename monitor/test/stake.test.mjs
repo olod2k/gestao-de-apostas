@@ -305,46 +305,61 @@ test('leitor: recusada não entra, aposta repetida conta uma vez, saldo, torneio
    ------------------------------------------------------------------ */
 const lerExt = (f) => fs.readFileSync(path.join(EXT, f), 'utf8');
 
-test('extensão: só lê — sem acesso a sites, sem rede, só nas páginas de apostas da stake.com, da duel.com e da weiss.bet', () => {
+test('extensão: só lê — sem rede, só nas páginas das casas; acesso a outro site só no endereço da Melbet que o Lucas escolhe', () => {
   const m = JSON.parse(lerExt('manifest.json'));
   assert.equal(m.manifest_version, 3);
-  assert.deepEqual(m.permissions.slice().sort(), ['alarms', 'nativeMessaging', 'storage'], 'alarms = leitura sozinha a cada 30 minutos');
-  assert.equal(m.host_permissions, undefined, 'nenhum acesso a sites');
+  // activeTab = endereço da aba em que o Lucas tocou em "Usar esta aba como Melbet"; scripting = registrar os leitores
+  // da Melbet só nesse endereço; alarms = prazo de cada casa na leitura pedida (nada de leitura sozinha)
+  assert.deepEqual(m.permissions.slice().sort(), ['activeTab', 'alarms', 'nativeMessaging', 'scripting', 'storage']);
+  assert.equal(m.host_permissions, undefined, 'nenhum acesso fixo a sites');
   assert.equal(m.optional_permissions, undefined);
-  assert.deepEqual(m.content_scripts.map((c) => [c.matches, c.js, c.world || 'ISOLATED']), [
-    [['https://stake.com/*my-bets/sports*'], ['leitor.js'], 'ISOLATED'],
-    [['https://stake.com/*'], ['stake-abriu.js'], 'ISOLATED'], // só olha o endereço da aba
-    [['https://duel.com/*'], ['duel-pagina.js'], 'MAIN'], // da página inicial para Esportes a Duel não recarrega
-    [['https://duel.com/*'], ['duel.js'], 'ISOLATED'],
-    [['https://weiss.bet/*', 'https://www.betrebels.com/*', 'https://betrebels.com/*'], ['weiss-pagina.js'], 'MAIN'],
-    [['https://weiss.bet/*', 'https://www.betrebels.com/*', 'https://betrebels.com/*'], ['weiss.js'], 'ISOLATED'],
+  assert.deepEqual(m.optional_host_permissions, ['https://*/*'], 'o Chrome pergunta ao Lucas, só para o endereço da Melbet');
+  const aprender = ['https://www.mystake.com/*', 'https://mystake.com/*', 'https://www.marathonbet.com/*', 'https://marathonbet.com/*'];
+  assert.deepEqual(m.content_scripts.map((c) => [c.matches, c.js, c.world || 'ISOLATED', !!c.all_frames]), [
+    [['https://stake.com/*my-bets/sports*'], ['leitor.js'], 'ISOLATED', false],
+    [['https://stake.com/*'], ['stake-abriu.js'], 'ISOLATED', false], // só olha o endereço da aba
+    [['https://duel.com/*'], ['duel-pagina.js'], 'MAIN', false], // da página inicial para Esportes a Duel não recarrega
+    [['https://duel.com/*'], ['duel.js'], 'ISOLATED', false],
+    [['https://weiss.bet/*', 'https://www.betrebels.com/*', 'https://betrebels.com/*'], ['weiss-pagina.js'], 'MAIN', false],
+    [['https://weiss.bet/*', 'https://www.betrebels.com/*', 'https://betrebels.com/*'], ['weiss.js'], 'ISOLATED', false],
+    [aprender, ['aprender-pagina.js'], 'MAIN', true], // a parte de esportes da MyStake fica num quadro do próprio site
+    [aprender, ['aprender.js'], 'ISOLATED', true],
   ]);
   assert.match(m.content_security_policy.extension_pages, /connect-src 'none'/, 'fundo e janela não podem abrir conexão nenhuma');
   const semComentario = (f) => lerExt(f).replace(/\/\/.*$/gm, '');
-  for (const f of ['leitor.js', 'stake-abriu.js', 'fundo.js', 'popup.js', 'duel.js', 'weiss.js']) {
-    assert.doesNotMatch(semComentario(f), /\bfetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon|EventSource|\beval\s*\(|new Function|innerHTML|insertAdjacentHTML|document\.write|importScripts|chrome\.(scripting|debugger|cookies|webRequest)|\.submit\s*\(|dispatchEvent/,
+  const LEITORES = ['leitor.js', 'stake-abriu.js', 'duel.js', 'weiss.js', 'melbet.js', 'aprender.js'];
+  for (const f of [...LEITORES, 'fundo.js', 'popup.js']) {
+    assert.doesNotMatch(semComentario(f), /\bfetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon|EventSource|\beval\s*\(|new Function|innerHTML|insertAdjacentHTML|document\.write|importScripts|chrome\.(debugger|cookies|webRequest|history|downloads)|executeScript|insertCSS|\.submit\s*\(|dispatchEvent/,
       `${f} não pode pedir nada à internet nem mexer na página`);
   }
-  for (const f of ['leitor.js', 'stake-abriu.js', 'fundo.js', 'popup.js']) assert.doesNotMatch(semComentario(f), /\.click\s*\(/, `${f} não clica em nada`);
+  // só o fundo registra leitores (os da Melbet, no endereço escolhido)
+  for (const f of [...LEITORES, 'popup.js']) assert.doesNotMatch(semComentario(f), /chrome\.scripting/, f);
+  assert.deepEqual([...new Set(semComentario('fundo.js').match(/chrome\.scripting\.\w+/g))].sort(),
+    ['chrome.scripting.getRegisteredContentScripts', 'chrome.scripting.registerContentScripts', 'chrome.scripting.unregisterContentScripts']);
+  for (const f of ['leitor.js', 'stake-abriu.js', 'fundo.js', 'popup.js', 'melbet.js', 'aprender.js']) assert.doesNotMatch(semComentario(f), /\.click\s*\(/, `${f} não clica em nada`);
   // o vigia da Stake não lê a página: só o endereço da aba
   assert.doesNotMatch(semComentario('stake-abriu.js'), /document\.|querySelector|textContent|innerText|MutationObserver|postMessage/);
-  // Duel: um único clique, no filtro "All" da lista de apostas (a lista "Open" é a que abre sozinha)
+  // Duel: um único clique, no filtro "All" da lista de apostas, só na leitura pedida (endereço com #ler-apostas)
   assert.deepEqual(semComentario('duel.js').match(/\.click\s*\(/g), ['.click(']);
   assert.match(semComentario('duel.js'), /todas\.click\(\)/);
-  // Weiss: um único clique, na aba "Processado" do histórico (a aba "Aberto" é a que abre sozinha)
+  // Weiss/Betrebels: cliques só nas abas do histórico ("Processado" e "Aberto"), na leitura pedida
   assert.deepEqual(semComentario('weiss.js').match(/\.click\s*\(/g), ['.click(']);
   assert.match(semComentario('weiss.js'), /aba\.click\(\)/);
   // os leitores não alteram a página: só leem
-  for (const f of ['leitor.js', 'stake-abriu.js', 'duel.js', 'weiss.js']) assert.doesNotMatch(lerExt(f), /appendChild|\.remove\(|setAttribute|\.value\s*=|textContent\s*=/);
-  // as partes que rodam dentro da página (Duel e Weiss) só olham as respostas que a página recebeu: não pedem nada e
-  // devolvem à página o pedido original
-  for (const f of ['duel-pagina.js', 'weiss-pagina.js']) {
+  for (const f of LEITORES) assert.doesNotMatch(lerExt(f), /appendChild|\.remove\(|setAttribute|removeAttribute|\.value\s*=|textContent\s*=|innerHTML\s*=|outerHTML\s*=/, f);
+  // as partes que rodam dentro da página só olham as respostas que a página recebeu: não pedem nada e devolvem à página
+  // o pedido original
+  for (const f of ['duel-pagina.js', 'weiss-pagina.js', 'melbet-pagina.js', 'aprender-pagina.js']) {
     const pag = semComentario(f);
-    assert.doesNotMatch(pag, /new\s+(window\.)?(XMLHttpRequest|Pedido)\b|\bfetch\s*\(|WebSocket|sendBeacon|EventSource|\beval\s*\(|new Function|innerHTML|document\.write|\.click\s*\(|\.send\s*\(|chrome\.|localStorage|document\.cookie/, f);
+    assert.doesNotMatch(pag, /new\s+(window\.)?(XMLHttpRequest|Pedido)\b|\bfetch\s*\(|WebSocket|sendBeacon|EventSource|\beval\s*\(|new Function|innerHTML|document\.write|\.click\s*\(|\.send\s*\(|chrome\.|localStorage|sessionStorage|document\.cookie/, f);
     assert.match(pag, /Reflect\.apply\(fetchDaPagina, this, arguments\)/, f);
     assert.match(pag, /Reflect\.apply\(abrir, this, arguments\)/, f);
     assert.match(pag, /return resposta;/, f);
   }
+  // Melbet: só as respostas do histórico de apostas e do saldo, do próprio endereço da casa
+  assert.match(semComentario('melbet-pagina.js'), /u\.origin === location\.origin/);
+  // aprendizado: tira campos de cadastro e de acesso antes de guardar
+  assert.match(semComentario('aprender.js'), /const SENSIVEL = \/token\|senha\|password/);
 });
 
 test('extensão: o ID fixo (chave do manifest) é o mesmo que o instalador autoriza', () => {

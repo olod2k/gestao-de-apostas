@@ -8,7 +8,7 @@
 // do Windows; no GitHub, de GitHub Secrets. Os valores vão só para o chat privado do Lucas no Telegram: o log continua
 // só com contagens, e nenhum erro repassa o endereço da API (que leva o token).
 import fs from 'node:fs';
-import { FINAL, localDate, shiftDate } from './comum.mjs';
+import { FINAL, localDate, shiftDate, diaDoLimite } from './comum.mjs';
 
 const API = 'https://api.telegram.org/bot';
 const MAX_LEN = 3900; // o Telegram aceita até 4096 caracteres por mensagem
@@ -145,7 +145,7 @@ export function limitAlerts({ eventos, limits, banks, weekBets, today, sent = {}
   const touched = [...new Set(eventos.filter((e) => e.tipo !== 'casada').map((e) => banks.bankOf(e.ficha)))];
   for (const bank of touched) {
     const mine = live.filter((b) => banks.bankOf(b) === bank);
-    const novaHoje = eventos.some((e) => e.tipo === 'nova' && e.ficha.date === today && banks.bankOf(e.ficha) === bank);
+    const novaHoje = eventos.some((e) => e.tipo === 'nova' && diaDoLimite(e.ficha) === today && banks.bankOf(e.ficha) === bank);
     const onde = banks.list.length > 1 ? ` na banca ${esc(banks.name(bank))}` : '';
     const check = (limit, used, key, period, label) => {
       if (!(limit > 0) || used < limit) return;
@@ -156,8 +156,9 @@ export function limitAlerts({ eventos, limits, banks, weekBets, today, sent = {}
         linhas.push(`🛑 Entrou aposta nova com o stop-loss ${label} já atingido${onde} (${uA(used)} de ${uA(limit)}).`);
       }
     };
-    check(stopDay, lossU(banks, mine.filter((b) => b.date === today)), 'dia:' + bank, today, 'do dia');
-    check(stopWeek, lossU(banks, mine.filter((b) => b.date >= ws && b.date <= today)), 'semana:' + bank, ws, 'da semana');
+    // Limites pela hora da aposta (a ficha do coletor leva a data do jogo).
+    check(stopDay, lossU(banks, mine.filter((b) => diaDoLimite(b) === today)), 'dia:' + bank, today, 'do dia');
+    check(stopWeek, lossU(banks, mine.filter((b) => diaDoLimite(b) >= ws && diaDoLimite(b) <= today)), 'semana:' + bank, ws, 'da semana');
   }
   return { linhas, marks };
 }
@@ -201,7 +202,8 @@ export async function avisosDaColeta({ store, conta, n, primeira, state, now = D
   const [limits, banksDoc] = await Promise.all([store.setting('limits'), store.setting('banks')]);
   const banks = makeBanks(banksDoc);
   const today = localDate(now);
-  const weekBets = await store.betsBetweenDates(weekStart(today), today);
+  // Até o fim: ficha com o jogo daqui a dias (data do jogo) feita nesta semana conta nos limites.
+  const weekBets = await store.betsBetweenDates(weekStart(today), '9999-12-31');
   const sent = ((state || await store.state()) || {}).limites || {};
   const { linhas, marks } = limitAlerts({ eventos, limits, banks, weekBets, today, sent });
   if (Object.keys(marks).length) {

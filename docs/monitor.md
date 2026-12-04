@@ -62,20 +62,20 @@ Cada casa a que você der acesso vira uma conta em `settings/monitor`, com o seu
 | Casa | Coletor | Roda onde e quando | Pega apostas feitas no celular? |
 | --- | --- | --- | --- |
 | Cloudbet | API oficial | PC, a cada 30 min enquanto ligado (escolha do Lucas, 3/dez/2026; a Cloudbet bloqueia servidores fora do Brasil) | Sim |
-| Stake | Extensão no Chrome do Lucas (a Stake barra robô) | PC, sozinha ao abrir o Chrome, a cada 3 h e às 22h45, e quando o Lucas abre Minhas apostas (ou no botão "Ler todas as casas agora") | Sim, na próxima leitura |
-| Duel, Weiss | Extensão no Chrome do Lucas, a mesma da Stake (Duel: escolha do Lucas, por causa do antifraude; Weiss: o login é pelo Google) | PC, nos mesmos horários da Stake e quando o Lucas abre Minhas apostas (ou no botão) | Sim, na próxima leitura |
+| Stake | Extensão no Chrome do Lucas (a Stake barra robô) | PC, **só quando o Lucas pede** (extensão 2.0, 3/dez/2026): quando ele abre Minhas apostas ou toca em "Ler todas as casas agora" | Sim, na próxima leitura que ele pedir |
+| Duel, Weiss | Extensão no Chrome do Lucas, a mesma da Stake (Duel: escolha do Lucas, por causa do antifraude; Weiss: o login é pelo Google) | PC, só quando o Lucas pede (como a Stake) | Sim, na próxima leitura que ele pedir |
 | 4casters (exchange) | API oficial (chave criada pelo Lucas em My Account → Security → API Keys) | PC, a cada 30 min enquanto ligado (escolha do Lucas, 3/dez/2026) | Sim |
-| Betrebels | Extensão no Chrome do Lucas (mesmo sistema da Weiss, Altenar) | PC, nos mesmos horários da Stake e quando o Lucas abre My Bets | Sim, na próxima leitura |
-| MyStake | Extensão no Chrome do Lucas (pendente: falta ver a lista de apostas com login) | — | — |
+| Betrebels | Extensão no Chrome do Lucas (mesmo sistema da Weiss, Altenar) | PC, só quando o Lucas pede | Sim, na próxima leitura que ele pedir |
+| Melbet | Extensão no Chrome do Lucas (sem API de conta; o endereço muda, o Lucas escolhe a aba na extensão) | PC, só quando o Lucas pede | Sim, na próxima leitura que ele pedir (a lista mostra o período que a Melbet escolhe) |
+| MyStake, Marathonbet | Extensão no Chrome do Lucas, em **aprendizado** (guarda no PC o formato da página de apostas; o leitor é escrito depois) | — | Ainda não |
 | Qualquer casa nova | API, se houver; senão, robô; se barrar robô, extensão | Actions ou PC | Sim |
 | Casa ainda sem coletor | Print do bilhete + IA | App (celular ou PC) | Sim |
 
 ### Cloudbet: API oficial, pelo PC
 
 - A chave de Trading da Cloudbet dá acesso ao status e ao histórico das apostas. Ela só sai para conta com depósito (o equivalente a 10 EUR), o que quem já aposta lá cumpre. [Fonte](https://sportsapis.dev/apis/cloudbet)
-- Workflow agendado `.github/workflows/monitor.yml` roda `monitor/cloudbet.mjs` (Node) a cada 15 min: busca o histórico recente e o saldo, compara com `monitor/state` e grava só o que mudou.
-- Segredos do repositório: `CLOUDBET_API_KEY`, `FIREBASE_SERVICE_ACCOUNT` (JSON da conta de serviço) e `FIREBASE_UID`.
-- Primeiro teste: os servidores do GitHub ficam fora do Brasil e a Cloudbet pode recusar essas chamadas. Se recusar, o mesmo código roda no robô do PC (abaixo), saindo da internet de casa.
+- `monitor/cloudbet.mjs` (Node) roda **no PC do Lucas**, pela tarefa "GestaoApostas - Coletor Cloudbet" (a cada 30 min e ao entrar no Windows): busca o histórico recente e o saldo, compara com `monitor/state` e grava só o que mudou.
+- Começou no GitHub Actions (a cada 15 min), mas a Cloudbet recusa os servidores do GitHub (HTTP 403). O job `cloudbet` saiu do `monitor.yml` em 3/dez/2026; o segredo `CLOUDBET_API_KEY` do GitHub não é mais usado (pode ser apagado).
 
 ### Stake: extensão no Chrome do Lucas
 
@@ -84,11 +84,24 @@ Cada casa a que você der acesso vira uma conta em `settings/monitor`, com o seu
 - A leitura abre as em aberto e depois as encerradas (20 por página; se todas forem novas, ela oferece ler a página seguinte). Abrir essas páginas à mão também funciona.
 - A extensão passa o que leu a um programa do PC (native messaging do Chrome, `monitor/stake.mjs`), que grava no Firestore com o login do app, pelo mesmo `runCollector` da Cloudbet, e manda os avisos no Telegram.
 - Na primeira leitura nada é gravado: a extensão mostra a simulação (fichas `imp_` reconhecidas, fichas novas, "conferir") e o Lucas confirma.
-- Limite: uma aposta feita no celular só entra quando o Chrome do PC está aberto (leitura sozinha ao abrir o Chrome, a cada 3 h e às 22h45, abaixo). Não existe "Stake parada" no resumo, porque a leitura depende do Chrome aberto.
+- Limite: uma aposta feita no celular só entra quando o Lucas pede a leitura no Chrome do PC (abaixo). Não existe "Stake parada" no resumo, porque a leitura depende dele.
 
-### Leitura sozinha (as três casas da extensão)
+### Extensão 2.0: só lê quando o Lucas pede (3/dez/2026)
 
-- Pedido do Lucas (2/dez/2026): menos cliques. Primeiro a cada 30 minutos; no mesmo dia ele pediu outro horário (extensão 1.4.0). Com o Chrome aberto, a extensão lê as três casas sozinha:
+Pedido do Lucas: a extensão não lê mais sozinha e a janela "Leitura de apostas" acabou. Ela lê só em dois casos:
+
+- **Quando ele abre "Minhas apostas" de uma casa**, em silêncio e sem clicar em nada: lê o que a página mostrar (Duel, Weiss, Betrebels e Melbet: as respostas que a própria página recebeu; Stake carregada inteira: o HTML).
+  - **Stake pelo menu do site:** a página não recarrega e o HTML não traz as apostas. O vigia (`stake-abriu.js`, só olha o endereço) avisa e a extensão **recarrega a aba dele uma vez**, como um F5 (escolha do Lucas; a mesma página no máximo a cada 2 minutos, para nunca ficar recarregando). Copiar as respostas de dentro da página da Stake continua descartado (o Kasada mexe nessas chamadas).
+  - Página aberta por ele sem apostas (fora da conta, sem login) não muda nada, não acende o "!" e não manda aviso.
+- **Botão "Ler todas as casas agora"** (janelinha da extensão): abre **uma aba no fundo** (o Lucas continua onde estava), lê as casas uma de cada vez (Stake: em aberto e depois encerradas; Duel; Weiss; Betrebels; Melbet, se o endereço já foi escolhido), no máximo 1,5 min por casa, e **fecha a aba no fim**. "Abrir só a ..." abre a casa numa aba na frente e deixa aberta (para rolar a lista, mudar as datas, abrir apostas: o que chegar é lido também).
+- **Atualizando da 1.x:** ao instalar a 2.0 a extensão apaga os alarmes antigos (`leitura`, `leitura-abrir`, `leitura-22h45`), a opção "Ler sozinha" e fecha a janela "Leitura de apostas". Permissões novas: `activeTab` e `scripting` (só para a Melbet, abaixo) e o acesso opcional a sites (o Chrome pergunta, só para o endereço da Melbet que ele escolher).
+- **"Coletor parado" não vale para as casas da extensão:** o aviso do GitHub (`resumo.mjs`, `EXTENSAO`) ignora o estado `stake:`, `duel:`, `weiss:`, `betrebels:`, `melbet:`, `mystake:` e `marathonbet:`, mesmo em conta antiga com coletor "robo". Só a Cloudbet e a 4casters (API, a cada 30 min) contam.
+- **Login caído:** numa leitura que ele pediu (botão ou "Abrir só a ..."), se a casa estiver sem login, além do "!" no ícone a extensão pede ao programa do PC um aviso no Telegram, **no máximo um por dia e casa** (`login-avisos.json`): "🔑 Betrebels: entre de novo no Chrome…". Página aberta por ele mesmo não avisa (ele já está vendo).
+- O programa do PC é o mesmo (`monitor/stake.mjs`, versão 4); a primeira leitura de cada casa continua sendo simulação.
+
+### Leitura sozinha (extensão 1.3 a 1.6, histórico; desligada na 2.0)
+
+- Pedido do Lucas (2/dez/2026): menos cliques. Primeiro a cada 30 minutos; no mesmo dia ele pediu outro horário (extensão 1.4.0). Com o Chrome aberto, a extensão lia as três casas sozinha:
   - **1 minuto depois de o Chrome abrir** (e de a extensão ser instalada ou recarregada);
   - **a cada 3 horas** a partir daí;
   - **todo dia às 22h45** (horário do PC), para o dia fechar completo (o resumo das 23h, que motivou o horário, saiu do agendamento em 3/dez/2026; o /historico pega o que já foi lido).
@@ -124,6 +137,24 @@ Pedido do Lucas: as três com os mesmos cuidados das outras (só leitura, sem gu
 - **Betrebels: extensão.** A parte de esportes é a mesma da Weiss (Altenar), com o mesmo histórico (`widgetBetHistory`) e a conta em **reais**. A extensão (1.5.0) abre `www.betrebels.com/sports?page=betHistory` e clica em "Settled" e depois "Open". O link "Bet History" do menu da conta da Betrebels está quebrado (aponta para um servidor antigo da Altenar que não existe mais); não é bloqueio da internet.
 - **MyStake: falta.** A parte de esportes é própria (`/sportsbookv4`, dentro de um quadro na página, aba "Minhas Apostas"). No Chrome do Lucas a MyStake estava deslogada, então ainda não deu para ver como a lista de apostas chega. Próximo passo: o Lucas entra na MyStake no Chrome e o Claude olha a aba "Minhas Apostas".
 - "MyStake" não é a "Stake": o casamento de fichas (`sameHouse`) e a conta da Stake no programa do PC passaram a separar as duas.
+
+### Melbet, Marathonbet e MyStake (3/dez/2026, extensão 2.0)
+
+- **Melbet: extensão.** Pesquisa de 3/dez/2026: nenhuma API oficial para o apostador ler as próprias apostas (só APIs de odds de terceiros). A Marathonbet também não mostrou nenhuma. A página "Histórico de apostas" (`/en/office/history`) pede a lista ao próprio site, `POST /bethistory-api/Web/GetBetInfoHistoryWithSummaryByDates` (`{BetInfos:[…]}`), e o saldo, `GET /account-api/user/balance`. `melbet-pagina.js` (dentro da página) só copia essas duas respostas, do próprio endereço; `melbet.js` junta e manda; leitor `monitor/melbet-leitor.mjs` (aposta = `BetId`, odd `Coef`, stake `BetSum`, retorno `PayoutSum`/`WinSum`, status 2 = red, 4 = green, 1 = em aberto, 5 = vendida; o que não bater com o retorno fica "conferir"; múltipla no formato do app; sistema "conferir"; turfe ignorado). Conta "Melbet principal" em reais, criada ao confirmar a simulação. Nenhum clique: lê o período que a página mostra (para apostas mais antigas, o Lucas muda as datas na lista e o que chegar é lido).
+  - **O endereço muda (espelhos, ex.: `melbet-03787.pro`).** Em vez de fixar no código, o Lucas abre a Melbet numa aba e toca em **"Usar esta aba como Melbet"** na janelinha: o Chrome pergunta se a extensão pode acessar aquele endereço, e ela registra os dois leitores só nele (`chrome.scripting.registerContentScripts`). Quando o espelho mudar, é só repetir na aba nova; a permissão do endereço antigo é devolvida.
+- **Marathonbet e MyStake: aprendizado.** A Marathonbet não abriu nos navegadores do Claude e a MyStake estava sem login, então ainda não deu para ver como a lista de apostas chega. Enquanto isso, a extensão roda nas duas em **modo aprendizado** (`aprender-pagina.js`/`aprender.js`, também nos quadros da página, porque a parte de esportes da MyStake fica num quadro): guarda **só no PC** (`%LOCALAPPDATA%\GestaoApostas\aprender-<casa>.json`, até 8 MB) as respostas em JSON que a página recebe de endereços que parecem de apostas/saldo, e uma cópia do texto da página de apostas (sem scripts, imagens, campos de formulário nem links). Tira antes os campos de cadastro e de acesso (e-mail, telefone, documento, endereço, tokens). Nada vai para o app. Próximo passo: o Lucas entra nas duas no Chrome, abre a página de apostas e avisa; o Claude lê o arquivo e escreve o leitor.
+
+### Datas das fichas (3/dez/2026, todas as casas)
+
+- **Data da ficha = data do jogo** (na múltipla, a do último jogo); sem data do jogo, a da aposta. O `createdAt` continua sendo a hora da aposta (unidade da banca e limites). Cada leitor manda `eventAt` (Cloudbet: `startTime` do feed; 4casters: início do jogo; Stake: `startTime` do jogo; Duel: `scheduled`; Weiss/Betrebels: data do evento no detalhe; Melbet: `StartDate`).
+- Weiss/Betrebels sem o detalhe da aposta: a ficha entra com a data da aposta e espera (`monitor/state.<chave>.faltaData`); quando uma leitura trouxer a data do jogo, a ficha muda, **se o Lucas não mexeu na data**.
+- **Casamento:** aceita ficha com a data da aposta **ou** com a do jogo (±1 dia de qualquer uma).
+- **Limites (stop do dia/semana):** contam pelo dia da aposta. No app (`limitDay`) e nos avisos (`diaDoLimite`): o menor entre a data da ficha e o dia do `createdAt` (ficha feita depois, à mão ou importada, fica com a data dela).
+- **Fichas antigas dos coletores:** não mudam sozinhas. `robo/corrigir-datas.ps1` (sem `-Aplicar`) mostra quais datas mudariam; só com a confirmação do Lucas roda com `-Aplicar`, que guarda antes um backup `{id: data antiga}` e grava só `date` e `updatedAt`. Datas: Cloudbet e 4casters lidas de novo inteiras na hora; casas da extensão pelo `datas-jogos.json` que cada leitura vai enchendo no PC (aposta que a página não mostra mais fica como está). Ficha do Lucas (sem `ext-`) nunca muda.
+
+### Saldo de todas as casas (para a fase 6)
+
+Toda leitura grava `balances/{conta}` quando o saldo muda: Cloudbet e 4casters pela API; Stake pelo `balances` da página; Melbet pela resposta do saldo; Duel (USDT), Weiss (moeda da conta) e Betrebels (reais) pelo número do topo da página (`saldo: {valor, moeda}` na mensagem). Moeda diferente da conta não entra (dólar e USDT valem o mesmo).
 
 ### Robô agendado no PC (casas que aceitarem)
 
@@ -201,7 +232,7 @@ O repositório é público: qualquer um pode ver o código, mas os segredos e os
 - **App Check:** se a exigência for aplicada no Firestore, o robô para de gravar. A exigência fica só no AI Logic.
 - **A chave de Trading da Cloudbet também permite apostar.** O coletor usa só os endpoints de leitura (histórico, status e saldo). Só o módulo opcional de apostas automáticas usa o de apostar.
 - **Sessões e senhas das casas ficam só no PC.** As sessões ficam na pasta de perfil do robô; as senhas, se o Lucas quiser salvar, no Gerenciador de Credenciais do Windows. Nada disso vai para o repositório, o Firestore ou o GitHub.
-- **A extensão só lê.** Ela não tem acesso a sites (sem `host_permissions` nem `tabs`: não vê os endereços das abas), as permissões são só `alarms` (horários da leitura sozinha), `nativeMessaging` e `storage`, a política dela bloqueia qualquer conexão (`connect-src 'none'`) e os leitores só rodam em `stake.com/*my-bets/sports*`, `duel.com`, `weiss.bet` e `betrebels.com` (na stake.com toda roda só o vigia, que olha o endereço da aba e mais nada). Na Duel e na Weiss, o trecho de dentro da página só observa as respostas que a página recebeu (não pede nada, não muda pedido nem resposta), e os únicos cliques são nos filtros da própria lista de apostas ("All" na Duel; "Processado" e "Aberto" na Weiss; "Settled" e "Open" na Betrebels), só quando a página foi aberta pela extensão (botão ou leitura sozinha). Na página aberta pelo Lucas, nenhum clique: só o que a página mostrar. Não guarda senha nem sessão: usa o login que já está no Chrome. Só ela (ID fixo pela chave do manifest) pode chamar o programa do PC.
+- **A extensão só lê.** Ela não tem acesso fixo a sites (sem `host_permissions` nem `tabs`: não vê os endereços das abas). Permissões (2.0): `nativeMessaging`, `storage`, `alarms` (só o prazo de cada casa na leitura pedida), `activeTab` (o endereço da aba em que o Lucas tocou "Usar esta aba como Melbet") e `scripting` (só para registrar os leitores da Melbet nesse endereço; nenhum `executeScript`). O acesso a outro site é opcional e o Chrome pergunta ao Lucas: só o endereço da Melbet que ele escolher. A política dela bloqueia qualquer conexão (`connect-src 'none'`) e os leitores só rodam em `stake.com/*my-bets/sports*`, `duel.com`, `weiss.bet`, `betrebels.com`, no endereço da Melbet escolhido e, em aprendizado, em `mystake.com` e `marathonbet.com` (na stake.com toda roda só o vigia, que olha o endereço da aba e mais nada). Na Duel e na Weiss, o trecho de dentro da página só observa as respostas que a página recebeu (não pede nada, não muda pedido nem resposta), e os únicos cliques são nos filtros da própria lista de apostas ("All" na Duel; "Processado" e "Aberto" na Weiss; "Settled" e "Open" na Betrebels), só quando a página foi aberta pela extensão ("Ler todas as casas agora" ou "Abrir só a ..."). Na Melbet, nenhum clique. Na página aberta pelo Lucas, nenhum clique: só o que a página mostrar (na Stake pelo menu do site, a aba dele é recarregada uma vez, como um F5). O aprendizado da MyStake e da Marathonbet guarda só no PC, sem campos de cadastro nem de acesso. Não guarda senha nem sessão: usa o login que já está no Chrome. Só ela (ID fixo pela chave do manifest) pode chamar o programa do PC.
 
 ## Orçamento das cotas gratuitas
 
@@ -209,12 +240,12 @@ O monitor usa cerca de 1% das cotas diárias do Firestore. O que mais lê contin
 
 | Serviço | Cota gratuita | Uso estimado do monitor |
 | --- | --- | --- |
-| GitHub Actions | Sem cobrança de minutos em repositório público, nos runners padrão ([GitHub](https://docs.github.com/en/actions/reference/usage-limits-billing-and-administration)) | 96 execuções por dia (a cada 15 min), cerca de 1 min cada |
+| GitHub Actions | Sem cobrança de minutos em repositório público, nos runners padrão ([GitHub](https://docs.github.com/en/actions/reference/usage-limits-billing-and-administration)) | 3 execuções por dia (aviso de coletor parado) e 1 por mês, cerca de 1 min cada (o coletor da Cloudbet saiu do Actions) |
 | Firestore, leituras | 50 mil por dia ([Firebase](https://firebase.google.com/pricing)) | até 500 por dia (estado, casamento, alertas) |
 | Firestore, gravações | 20 mil por dia ([Firebase](https://firebase.google.com/pricing)) | até 200 por dia (só o que muda) |
 | Firestore, armazenamento | 1 GiB ([Firebase](https://firebase.google.com/pricing)) | alguns KB a mais |
 | Gemini pelo AI Logic | faixa gratuita, com limite de chamadas | igual a hoje: uma chamada por print |
-| API da Cloudbet | sem plano pago ([sportsapis.dev](https://sportsapis.dev/apis/cloudbet)) | 96 consultas por dia |
+| API da Cloudbet | sem plano pago ([sportsapis.dev](https://sportsapis.dev/apis/cloudbet)) | 48 verificações por dia (a cada 30 min, com o PC ligado) |
 | Telegram Bot API | gratuita | algumas mensagens por dia; o bot do /historico fica com uma conexão aberta esperando (getUpdates), sem custo |
 | cron-job.org | gratuito | 3 chamadas por dia ao GitHub (aviso de coletor parado) |
 | Firestore, leituras do /historico | dentro dos 50 mil por dia | "Tudo" lê o histórico inteiro (~2,6 mil fichas) a cada toque; os outros botões, só o período |
@@ -230,7 +261,7 @@ Sete fases e uma reserva, cada uma útil sozinha, indo da mais segura à mais tr
    - Pronto quando: uma ficha com `extId` e `review` aparece com o selo, e o simulador de regras nega leitura a outro usuário.
 2. **Cloudbet pelo Actions.** `monitor/cloudbet.mjs`, o workflow a cada 15 min, o casamento com fichas existentes e a conversão exata para R$ pela cotação do momento da aposta. O contrato comum dos coletores nasce aqui, para as próximas casas reaproveitarem.
    - Pronto quando: uma aposta nova na Cloudbet aparece no app em até 15 min, sem duplicar ficha feita à mão ou pelo print, e vira green ou red sozinha.
-   - Situação (2/dez/2026): código, workflow e testes prontos (`monitor/`, `.github/workflows/monitor.yml`). No primeiro teste, a Cloudbet recusou os servidores do GitHub (HTTP 403; de um IP do Brasil ela responde). O agendamento no Actions ficou desligado e a Cloudbet foi para o plano B: o mesmo coletor rodando no PC (`robo/instalar-cloudbet.ps1`), pelo Agendador de Tarefas do Windows a cada 15 min enquanto o PC está ligado e o Lucas logado. No PC ele entra com o login do app (as regras do Firestore valem) e, como o DNS da operadora não resolve a Cloudbet, usa um DNS público só para ela.
+   - Situação (2/dez/2026): código, workflow e testes prontos (`monitor/`, `.github/workflows/monitor.yml`). No primeiro teste, a Cloudbet recusou os servidores do GitHub (HTTP 403; de um IP do Brasil ela responde). O agendamento no Actions ficou desligado e a Cloudbet foi para o plano B: o mesmo coletor rodando no PC (`robo/instalar-cloudbet.ps1`), pelo Agendador de Tarefas do Windows enquanto o PC está ligado e o Lucas logado (a cada 15 min; a cada 30 min desde 3/dez/2026). No PC ele entra com o login do app (as regras do Firestore valem) e, como o DNS da operadora não resolve a Cloudbet, usa um DNS público só para ela.
 3. **Alertas no Telegram.** Avisos enviados pelo coletor do PC (aposta nova, green ou red, conferir, limite, saldo, sessão caída). No GitHub Actions, só o resumo das 23h e o aviso de robô parado, lendo o Firestore.
    - Pronto quando: um green ou red da Cloudbet chega no Telegram minutos depois de liquidar, o resumo das 23h chega mesmo com o PC desligado, e o log do Actions não mostra nenhum valor.
    - Situação (2/dez/2026): código e testes prontos (`monitor/avisos.mjs`, `monitor/resumo.mjs`, `robo/telegram.ps1`, job `alertas` em `.github/workflows/monitor.yml`). No PC, o token do bot e o número do chat ficam no Gerenciador de Credenciais (o instalador acha o chat sozinho); no GitHub, nos segredos `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`. A diferença de saldo entra com a conciliação (fase 6). Na Stake não há sessão de robô para cair: a extensão usa o login do próprio Chrome.
@@ -244,6 +275,7 @@ Sete fases e uma reserva, cada uma útil sozinha, indo da mais segura à mais tr
    - Situação (2/dez/2026): Duel e Weiss pela extensão (`duel-pagina.js`/`duel.js`, `weiss-pagina.js`/`weiss.js`), leitores (`monitor/duel-leitor.mjs`, `monitor/weiss-leitor.mjs`), o mesmo programa do PC (`monitor/stake.mjs`, agora para as três casas) e testes prontos. Testado: a extensão de verdade num Edge de teste (ID fixo, a parte de dentro da página pegou uma resposta real da Altenar) e, na Weiss logada, os dois cliques nas abas trazendo as duas listas. Nenhum endereço precisou do DNS público (a internet do Lucas resolve duel.com, weiss.bet, sptpub.com e biahosted.com). Primeiro uso real em 2/dez/2026 (abaixo). Falta, se ele quiser, o teste do login do Google na janela do robô (Weiss).
    - Primeiro uso real (2/dez/2026): Stake gravou 20 apostas (14 novas, 6 ligadas às fichas que ele já tinha), Duel 3 e Weiss 5 ligadas. Mas na Duel e na Weiss a primeira leitura veio vazia ("não abriram na parte certa") e o Lucas teve de clicar nas abas: o clique automático no "All" da Duel não achava o botão (na página de verdade ele fica um nível mais fundo do que o previsto) e o da Weiss não esperava a lista, que demora ~10 s. Corrigido na versão 1.3.0, que também passou a ler sozinha e a avisar a falta de login.
    - Versão 1.4.0 (2/dez/2026): leitura sozinha ao abrir o Chrome, de 3 em 3 h e às 22h45 (em vez de a cada 30 min) e leitura quando o Lucas abre Minhas apostas. Testada num Edge de teste aberto normalmente: horários marcados certos, leitura de 1 minuto começando sozinha numa janela minimizada que nunca pegou o foco, a parte da Duel presente desde a página inicial e continuando em Esportes, e a troca de endereço da Stake para Minhas apostas disparando a leitura só da Stake. Testado num Edge de teste com a extensão de verdade (sem login): janela minimizada com as três casas do começo ao fim, "não está logado" na Duel e na Weiss, Stake fechando no limite de tempo, janela fechada no fim. O Windows cria a janela normal mesmo pedindo minimizada; a extensão minimiza de novo nos primeiros segundos.
+   - Extensão 2.0 (3/dez/2026, pedido do Lucas): só lê quando ele pede (página aberta por ele ou "Ler todas as casas agora" numa aba no fundo que fecha no fim), sem a janela da leitura; aviso de login caído no Telegram (1 por dia e casa); Melbet (endereço escolhido na janelinha); MyStake e Marathonbet em aprendizado; data da ficha = data do jogo; saldo de todas as casas. Testes: `monitor/test/extensao-fundo.test.mjs`, `melbet.test.mjs`, `datas.test.mjs`.
 6. **Conciliação de saldo.** Comparação da variação de saldo por conta, com alerta.
    - Pronto quando: um depósito não registrado gera alerta.
 7. **Menu Compartilhar.** `share_target` no manifest e no `sw.js`.

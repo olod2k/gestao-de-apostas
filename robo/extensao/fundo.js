@@ -70,7 +70,8 @@ const CASAS = {
   // 1win: a lista vem do servidor de esportes que ela usa (top-parser.com), pedido pela própria página.
   onewin: {
     nome: '1win', origem: /^https:\/\/(www\.)?1win\.com\//, mensagem: 'onewin-pagina',
-    abrir: 'https://1win.com/betting/bets-history#ler-apostas',
+    // Marcador no ?, não no #: com "#ler-apostas" a 1win joga a página para /betting e o histórico não é pedido.
+    abrir: 'https://1win.com/betting/bets-history?ler-apostas=1',
     semApostas: 'Não achei a lista de apostas da 1win. Você está logado na 1win neste Chrome?',
     semLogin: 'Você não está logado na 1win neste Chrome. Entre uma vez na 1win.com neste Chrome (ela lembra) e pronto.',
   },

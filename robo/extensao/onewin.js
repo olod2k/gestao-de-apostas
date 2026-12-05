@@ -7,7 +7,8 @@
   'use strict';
   const HISTORICO = /^https:\/\/api-gateway\.top-parser\.com\/bets\/history\/get-many$/i;
   const SALDO = /\/api\/USER-SERVICE-API\/api-v1-balances-get-activated$/i;
-  const automatico = location.hash === '#ler-apostas';
+  // A leitura pedida abre com "?ler-apostas=1" (com "#ler-apostas" a 1win volta para /betting e não pede o histórico).
+  const automatico = /[?&]ler-apostas(=|&|$)/.test(location.search || '') || location.hash === '#ler-apostas';
   const recebidas = [];
   let saldo = null, listas = 0, espera = null, enviou = false;
 

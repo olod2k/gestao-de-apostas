@@ -144,13 +144,13 @@ test('extensão: onewin-pagina.js copia só o histórico (servidor de esportes) 
 /* ------------------------------------------------------------------
    Extensão: onewin.js (parte isolada) num documento falso
    ------------------------------------------------------------------ */
-function rodarOneWin({ hash = '#ler-apostas', logado = true } = {}) {
+function rodarOneWin({ hash = '', search = '?ler-apostas=1', logado = true } = {}) {
   const enviados = [], timers = [];
   let ouvinte = null;
   const botoes = (logado ? ['Deposit', 'Cash out for BRL 50.00'] : ['Login', 'Registration', 'Sports']).map((t) => ({ textContent: t }));
   const win = { addEventListener: (ev, fn) => { if (ev === 'message') ouvinte = fn; } };
   vm.runInContext(lerExt('onewin.js'), vm.createContext({
-    window: win, location: { hash, origin: ORIGEM },
+    window: win, location: { hash, search, origin: ORIGEM },
     document: { querySelectorAll: () => botoes, visibilityState: 'hidden' },
     chrome: { runtime: { sendMessage: (m) => { enviados.push(JSON.parse(JSON.stringify(m))); return Promise.resolve(); } } },
     setTimeout: (fn, ms) => { const t = { fn, ms, ativo: true }; timers.push(t); return t; },
@@ -196,10 +196,16 @@ test('extensão: onewin.js junta histórico e saldo e manda ao fundo; não clica
   n.correr(8000); n.correr(2000); n.correr(40000);
   assert.equal(n.enviados[0].diag.motivo, 'nada');
 
-  const h = rodarOneWin({ hash: '', logado: false });
+  const v = rodarOneWin({ hash: '#ler-apostas', search: '', logado: false }); // marcador antigo continua valendo
+  v.correr(8000); v.correr(2000);
+  assert.equal(v.enviados[0].semLogin, true);
+
+  const h = rodarOneWin({ hash: '', search: '', logado: false });
   h.correr(8000); h.correr(2000); h.correr(40000);
   assert.equal(h.enviados.length, 0, 'aberta pelo Lucas: não olha login nem avisa "nada"');
   assert.doesNotMatch(lerExt('onewin.js').replace(/\/\/.*$/gm, ''), /\.click\s*\(/, 'nenhum clique (a página tem botões de cash out)');
+  // Com "#ler-apostas" a 1win joga a página para /betting e o histórico não é pedido (visto em 5/dez/2026).
+  assert.match(lerExt('fundo.js'), /abrir: 'https:\/\/1win\.com\/betting\/bets-history\?ler-apostas=1'/);
 });
 
 /* ------------------------------------------------------------------

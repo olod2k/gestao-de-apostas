@@ -1,5 +1,5 @@
 // Parte de fundo da extensão: recebe o que os leitores acharam nas páginas das casas (leitor.js na Stake, duel.js na
-// Duel, weiss.js na Weiss e na Betrebels, melbet.js na Melbet, mystake.js na MyStake, onewin.js na 1win) e passa ao programa do PC (native messaging
+// Duel, weiss.js na Weiss e na Betrebels, mystake.js na MyStake, onewin.js na 1win) e passa ao programa do PC (native messaging
 // "br.gestaoapostas.stake", instalado pelo robo/instalar-stake.ps1), que grava no app. A política da extensão
 // (manifest.json) proíbe qualquer conexão de rede: daqui nada vai para as casas nem para a internet.
 //
@@ -15,8 +15,8 @@
 // e por casa).
 // A Marathonbet ainda está em "aprendizado": a extensão guarda no PC (arquivo local) as respostas da página de
 // apostas que o Lucas abrir, para o leitor delas ser escrito depois. Nada vai para o app.
-// A Melbet muda de endereço (espelhos): o Lucas abre a Melbet numa aba e toca em "Usar esta aba como Melbet"; a extensão
-// pede permissão só para aquele endereço e passa a ler ali.
+// A Melbet saiu na versão 2.4.3 (o Lucas não usa): ao atualizar, a extensão tira os leitores e a permissão do endereço
+// dela que tinham ficado.
 'use strict';
 const HOST = 'br.gestaoapostas.stake';
 const MAX_PENDENTES = 10;
@@ -30,7 +30,7 @@ const PAGINA_INTERVALO_MIN = 2;
 const sessao = chrome.storage.session;
 const local = chrome.storage.local;
 
-// Casas lidas pela extensão. "abrir" = página que o botão abre (Melbet: caminho no endereço que o Lucas escolheu).
+// Casas lidas pela extensão. "abrir" = página que o botão abre.
 const CASAS = {
   stake: {
     nome: 'Stake', origem: /^https:\/\/stake\.com\//, mensagem: 'stake-pagina',
@@ -58,13 +58,6 @@ const CASAS = {
     semApostas: 'Não achei a lista de apostas da Betrebels. Você está logado na Betrebels neste Chrome?',
     semLogin: 'Você não está logado na Betrebels neste Chrome. Entre uma vez na betrebels.com neste Chrome (ela lembra) e pronto.',
   },
-  // Melbet: o endereço muda (espelhos). Fica guardado em local.melbet = { origem: "https://..." }.
-  melbet: {
-    nome: 'Melbet', dinamica: true, mensagem: 'melbet-pagina', caminho: '/en/office/history#ler-apostas',
-    semApostas: 'Não achei a lista de apostas da Melbet. Você está logado na Melbet neste Chrome? Se o endereço da Melbet mudou, abra a Melbet nova numa aba e toque em "Usar esta aba como Melbet".',
-    semLogin: 'Você não está logado na Melbet neste Chrome. Entre uma vez na Melbet neste Chrome (ela lembra) e pronto.',
-    semEndereco: 'Abra a Melbet numa aba deste Chrome e toque em "Usar esta aba como Melbet" (aqui na extensão).',
-  },
   // MyStake: a lista vem do quadro de esportes do próprio site; quem fala com a extensão é a janela principal.
   mystake: {
     nome: 'MyStake', origem: /^https:\/\/(www\.)?mystake\.com\//, mensagem: 'mystake-pagina',
@@ -87,7 +80,7 @@ const APRENDER = {
   marathonbet: { nome: 'Marathonbet', origem: /^https:\/\/(www\.)?marathonbet\.com\// },
 };
 const chave = (nome, casa) => `${nome}:${casa}`;
-const SCRIPTS_MELBET = ['melbet-pagina', 'melbet'];
+const SCRIPTS_MELBET = ['melbet-pagina', 'melbet']; // sobras da Melbet (até a 2.4.2), tiradas ao atualizar
 
 function semPrograma(e) {
   const m = String((e && e.message) || e || '');
@@ -105,45 +98,7 @@ async function chamarPrograma(msg) {
   }
 }
 
-/* ------------------------------------------------------------------
-   Melbet: endereço guardado e leitores registrados só para ele
-   ------------------------------------------------------------------ */
-async function enderecoMelbet() {
-  const { melbet } = await local.get('melbet');
-  return melbet && /^https:\/\/[a-z0-9.-]+$/i.test(melbet.origem || '') ? melbet.origem : '';
-}
-const mesmaOrigem = (url, origem) => !!origem && typeof url === 'string' && (url === origem || url.startsWith(origem + '/'));
-
-async function registrarMelbet(origem) {
-  await chrome.scripting.unregisterContentScripts({ ids: SCRIPTS_MELBET }).catch(() => {});
-  if (!origem) return;
-  await chrome.scripting.registerContentScripts([
-    { id: 'melbet-pagina', matches: [origem + '/*'], js: ['melbet-pagina.js'], runAt: 'document_start', world: 'MAIN', allFrames: false, persistAcrossSessions: true },
-    { id: 'melbet', matches: [origem + '/*'], js: ['melbet.js'], runAt: 'document_start', allFrames: false, persistAcrossSessions: true },
-  ]);
-}
-
-// "Usar esta aba como Melbet": a permissão é pedida pela janelinha (precisa do toque do Lucas); aqui só guarda e registra.
-async function usarMelbet(url) {
-  let u;
-  try { u = new URL(String(url || '')); } catch (e) { return { ok: false, erro: 'Abra a Melbet numa aba e tente de novo.' }; }
-  if (u.protocol !== 'https:') return { ok: false, erro: 'A aba precisa ser um endereço https:// da Melbet.' };
-  const origem = u.origin;
-  if (!(await chrome.permissions.contains({ origins: [origem + '/*'] }))) return { ok: false, erro: 'Sem permissão para esse endereço: toque em "Permitir" quando o Chrome perguntar.' };
-  const antiga = await enderecoMelbet();
-  await local.set({ melbet: { origem, desde: Date.now() } });
-  await registrarMelbet(origem);
-  // O endereço antigo não é mais usado: devolve a permissão dele.
-  if (antiga && antiga !== origem) await chrome.permissions.remove({ origins: [antiga + '/*'] }).catch(() => {});
-  return { ok: true, origem };
-}
-
-async function enderecoDe(casa) {
-  const c = CASAS[casa];
-  if (!c.dinamica) return c.abrir;
-  const origem = await enderecoMelbet();
-  return origem ? origem + c.caminho : '';
-}
+const enderecoDe = (casa) => CASAS[casa].abrir;
 
 /* ------------------------------------------------------------------
    Selo do ícone e envio ao programa do PC
@@ -295,18 +250,14 @@ async function seguir(leitura) {
     leitura.atual = leitura.fila.shift();
     leitura.passo = leitura.atual === 'stake' ? 'ativas' : '';
     leitura.desde = Date.now();
-    const url = await enderecoDe(leitura.atual);
-    if (url) {
-      await sessao.set({ leitura });
-      chrome.alarms.create('fim-casa', { delayInMinutes: LIMITE_CASA_MIN });
-      await chrome.tabs.update(leitura.aba, { url }).catch(() => {});
-      return;
-    }
-    await semResposta(leitura.atual, leitura.origem, CASAS[leitura.atual].semEndereco);
+    await sessao.set({ leitura });
+    chrome.alarms.create('fim-casa', { delayInMinutes: LIMITE_CASA_MIN });
+    await chrome.tabs.update(leitura.aba, { url: enderecoDe(leitura.atual) }).catch(() => {});
+    return;
   }
 }
 
-// Casa que não respondeu no prazo (ou sem endereço): fica com o aviso.
+// Casa que não respondeu no prazo: fica com o aviso.
 async function semResposta(casa, origem, erro) {
   const c = CASAS[casa];
   await sessao.set({ [chave('ultimo', casa)]: { em: Date.now(), pagina: '', como: origem,
@@ -334,11 +285,7 @@ async function lerCasas(casas, { visivel = false } = {}) {
       if (Date.now() - leitura.desde < (LIMITE_CASA_MIN + 0.5) * 60000) return { ok: false, erro: 'Já estou lendo as casas: espere um minuto.' };
       await emFila(() => terminarLeitura(leitura)); // leitura velha que ficou para trás (o Chrome dormiu no meio)
     }
-    const lista = [];
-    for (const casa of casas) {
-      if (await enderecoDe(casa)) lista.push(casa);
-      else if (casas.length === 1 || visivel) return { ok: false, erro: CASAS[casa].semEndereco };
-    }
+    const lista = casas.filter((casa) => CASAS[casa]);
     if (!lista.length) return { ok: false, erro: 'Nenhuma casa para ler.' };
     // A aba nasce vazia e só recebe o endereço depois que a leitura está guardada.
     const aba = await chrome.tabs.create({ url: 'about:blank', active: !!visivel });
@@ -388,7 +335,6 @@ async function acaoDoPopup(msg) {
       const s = await sessao.get([kp, ku]);
       casas[casa] = { nome: CASAS[casa].nome, ultimo: s[ku] || null, pendentes: (s[kp] || []).length };
     }
-    casas.melbet.endereco = await enderecoMelbet();
     const aprendendo = {};
     for (const casa of Object.keys(APRENDER)) {
       const k = chave('aprendido', casa);
@@ -400,10 +346,6 @@ async function acaoDoPopup(msg) {
   }
   if (msg.acao === 'programa') return chamarPrograma({ tipo: 'ping' });
   if (msg.acao === 'tudo') return lerCasas(TODAS);
-  if (msg.acao === 'usarMelbet') return usarMelbet(msg.valor);
-  // A janelinha guarda a aba escolhida antes de o Chrome perguntar a permissão (a janelinha pode fechar na pergunta;
-  // aí quem termina é o chrome.permissions.onAdded, lá embaixo).
-  if (msg.acao === 'candidatoMelbet') { await sessao.set({ candidatoMelbet: String(msg.valor || '').slice(0, 500) }); return { ok: true }; }
   const casa = msg.casa;
   const c = CASAS[casa];
   if (!c) return { ok: false, erro: 'Casa desconhecida.' };
@@ -439,12 +381,11 @@ async function acaoDoPopup(msg) {
 /* ------------------------------------------------------------------
    Mensagens, alarme do prazo e abas
    ------------------------------------------------------------------ */
-// Só os leitores rodando na página principal do site da casa (a Melbet: só no endereço que o Lucas escolheu).
+// Só os leitores rodando na página principal do site da casa.
 async function deQueCasa(msg, sender) {
   if (!sender.tab || sender.frameId !== 0) return null;
   const casa = TODAS.find((k) => CASAS[k].mensagem === msg.tipo);
   if (!casa) return null;
-  if (CASAS[casa].dinamica) return mesmaOrigem(sender.url, await enderecoMelbet()) ? casa : null;
   return CASAS[casa].origem.test(sender.url || '') ? casa : null;
 }
 
@@ -480,17 +421,6 @@ chrome.alarms.onAlarm.addListener((a) => {
   });
 });
 
-// Permissão dada para o endereço que o Lucas escolheu como Melbet (mesmo se a janelinha fechou durante a pergunta).
-chrome.permissions.onAdded.addListener((p) => emFila(async () => {
-  const { candidatoMelbet } = await sessao.get('candidatoMelbet');
-  if (!candidatoMelbet) return;
-  let origem = '';
-  try { origem = new URL(candidatoMelbet).origin; } catch (e) { return; }
-  if (!((p && p.origins) || []).includes(origem + '/*')) return;
-  await sessao.remove('candidatoMelbet');
-  if ((await enderecoMelbet()) !== origem) await usarMelbet(candidatoMelbet);
-}));
-
 // O Lucas fechou a aba da leitura no meio: a leitura acaba ali.
 chrome.tabs.onRemoved.addListener((tabId) => emFila(async () => {
   const { leitura, fluxos = {} } = await sessao.get(['leitura', 'fluxos']);
@@ -501,8 +431,9 @@ chrome.tabs.onRemoved.addListener((tabId) => emFila(async () => {
   if (fluxos[tabId]) { delete fluxos[tabId]; await sessao.set({ fluxos }); }
 }));
 
-// Versão 2.0: a leitura sozinha e a "janela da leitura" saíram. Ao instalar/atualizar, tira os alarmes e a opção antigos
-// e confere o registro da Melbet.
+// Versão 2.0: a leitura sozinha e a "janela da leitura" saíram. Versão 2.4.3: a Melbet saiu. Ao instalar/atualizar,
+// tira os alarmes, a opção e a janela antigos e as sobras da Melbet (leitores registrados no endereço dela, a permissão
+// desse endereço e o que ficou guardado).
 async function arrumarVersaoAntiga() {
   for (const n of ['leitura', 'leitura-abrir', 'leitura-22h45', 'fim-leitura']) await chrome.alarms.clear(n);
   await local.remove('auto');
@@ -511,9 +442,12 @@ async function arrumarVersaoAntiga() {
     await sessao.remove(['janelaLeitura', 'leitura']);
     await chrome.windows.remove(janelaLeitura.id).catch(() => {});
   }
-  const origem = await enderecoMelbet();
   const registrados = await chrome.scripting.getRegisteredContentScripts({ ids: SCRIPTS_MELBET }).catch(() => []);
-  if (origem && registrados.length !== SCRIPTS_MELBET.length) await registrarMelbet(origem).catch(() => {});
+  if (registrados.length) await chrome.scripting.unregisterContentScripts({ ids: SCRIPTS_MELBET }).catch(() => {});
+  const { melbet } = await local.get('melbet');
+  if (melbet && /^https:\/\/[a-z0-9.-]+$/i.test(melbet.origem || '')) await chrome.permissions.remove({ origins: [melbet.origem + '/*'] }).catch(() => {});
+  await local.remove('melbet');
+  await sessao.remove(['ultimo:melbet', 'pendentes:melbet', 'candidatoMelbet', 'paginaEnviada:melbet', 'paginaEspera:melbet']);
 }
 chrome.runtime.onInstalled.addListener(() => { arrumarVersaoAntiga(); });
 chrome.runtime.onStartup.addListener(() => { arrumarVersaoAntiga(); });

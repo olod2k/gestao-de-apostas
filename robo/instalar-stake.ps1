@@ -1,4 +1,4 @@
-﻿# Instala a leitura pelo Chrome da Stake, Duel, Weiss, Betrebels, Melbet, MyStake e 1win (fases 4 e 5 do docs/monitor.md).
+﻿# Instala a leitura pelo Chrome da Stake, Duel, Weiss, Betrebels, MyStake e 1win (fases 4 e 5 do docs/monitor.md).
 # Essas casas são lidas por uma extensão no SEU Chrome (a Stake barra navegador controlado por programa; a Duel tem
 # antifraude que percebe robô; a Weiss entra pelo Google): quando você abre a página de apostas da casa, ela copia as
 # apostas que a página já recebeu e passa para um programa deste PC, que grava no app (igual ao coletor da Cloudbet:
@@ -30,8 +30,10 @@ if ((Resolve-Path $origem).Path -ne (Resolve-Path $base).Path) {
     Copy-Item (Join-Path $PSScriptRoot '*.ps1') $destRobo -Force
     Copy-Item (Join-Path $PSScriptRoot 'extensao\*') $destExtensao -Recurse -Force
 }
-# Sobra da extensão 1.x (janela "Leitura de apostas"; a 2.0 só lê quando o Lucas pede).
-Remove-Item (Join-Path $destExtensao 'leitura.html') -Force -ErrorAction SilentlyContinue
+# Sobras: extensão 1.x (janela "Leitura de apostas"; a 2.0 só lê quando o Lucas pede) e Melbet (saiu na 2.4.3).
+foreach ($sobra in 'leitura.html', 'melbet.js', 'melbet-pagina.js') {
+    Remove-Item (Join-Path $destExtensao $sobra) -Force -ErrorAction SilentlyContinue
+}
 $node = (Get-Command node.exe -ErrorAction SilentlyContinue).Source
 if (-not $node) { $node = Join-Path $env:ProgramFiles 'nodejs\node.exe' }
 if (-not (Test-Path $node)) { throw 'Node.js não encontrado. Instale a versão LTS em nodejs.org e rode de novo.' }

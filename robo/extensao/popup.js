@@ -9,7 +9,6 @@ const COMO = {
   duel: 'My Bets na duel.com/sports, todas (o filtro "All"). Para incluir apostas mais antigas, abra só a Duel e role a lista até o fim.',
   weiss: 'Minhas apostas na weiss.bet (Processado e Aberto, últimos 10 dias). Para apostas mais antigas, abra só a Weiss e mude a data inicial na própria lista; para o mercado entrar na ficha, abra a aposta na lista.',
   betrebels: 'My Bets na betrebels.com/sports (Settled e Open, últimos dias). Para apostas mais antigas, abra só a Betrebels e mude a data na própria lista; para o mercado entrar na ficha, abra a aposta na lista.',
-  melbet: 'Histórico de apostas da Melbet (o período que a página mostra). Para apostas mais antigas, abra só a Melbet e mude as datas na própria lista.',
   mystake: 'My Bets de esportes na mystake.com (todas as apostas que a lista mostra). Sem login, a extensão abre a janela de login da casa: é só entrar.',
   onewin: 'Bet history na 1win.com (filtro "All", o que a página mostra). Para apostas mais antigas, abra só a 1win e role a lista até o fim.',
 };
@@ -18,7 +17,6 @@ const DICA_MAIS = {
   duel: 'Se quiser incluir mais apostas antigas antes de gravar, role a lista da Duel até o fim; elas entram nesta mesma simulação.',
   weiss: 'Se quiser incluir mais apostas antigas antes de gravar, mude a data inicial na lista da Weiss (e passe as páginas); elas entram nesta mesma simulação. Aposta aberta na lista leva o mercado junto.',
   betrebels: 'Se quiser incluir mais apostas antigas antes de gravar, mude a data na lista da Betrebels (e passe as páginas); elas entram nesta mesma simulação. Aposta aberta na lista leva o mercado junto.',
-  melbet: 'Se quiser incluir mais apostas antigas antes de gravar, mude as datas na lista da Melbet; elas entram nesta mesma simulação.',
   mystake: 'Se quiser incluir mais apostas antigas antes de gravar, mude as datas na lista da MyStake; elas entram nesta mesma simulação.',
   onewin: 'Se quiser incluir mais apostas antigas antes de gravar, role a lista da 1win até o fim; elas entram nesta mesma simulação.',
 };
@@ -34,7 +32,7 @@ function quando(em) {
 function nomePagina(casa, p) {
   if (casa === 'duel') return /todas/.test(p || '') ? 'todas as apostas' : 'em aberto';
   if (casa === 'weiss' || casa === 'betrebels') return /processadas/.test(p || '') ? 'em aberto e liquidadas' : 'em aberto';
-  if (casa === 'melbet' || casa === 'mystake' || casa === 'onewin') return 'histórico';
+  if (casa === 'mystake' || casa === 'onewin') return 'histórico';
   const m = /[?&]page=(\d+)/.exec(p || '');
   if (/\/settled/.test(p || '')) return 'encerradas' + (m ? `, página ${Number(m[1]) + 1}` : '');
   return 'em aberto';
@@ -60,18 +58,11 @@ function diagTexto(d) {
   return `Detalhes técnicos: ${d.respostas || 0} listas recebidas, filtro All ${d.filtroTodas ? 'lido' : 'não lido'}${d.clicouTodas ? ' (clicado)' : ''}, ${d.motivo || ''}`;
 }
 
-function mostrar(casa, el, { nome, ultimo, pendentes, endereco }) {
+function mostrar(casa, el, { nome, ultimo, pendentes }) {
   const q = (c) => el.querySelector('.' + c);
   q('titulo').textContent = nome;
   q('ler').textContent = `Abrir só a ${nome}`;
   q('como').textContent = COMO[casa] || '';
-  if (casa === 'melbet') {
-    q('endereco').hidden = false;
-    q('end-texto').textContent = endereco
-      ? `Endereço da Melbet: ${endereco.replace(/^https:\/\//, '')}. Se a Melbet mudar de endereço, abra a nova numa aba e toque no botão abaixo.`
-      : 'A Melbet muda de endereço. Abra a Melbet numa aba deste Chrome e toque no botão abaixo (o Chrome pede permissão só para esse endereço).';
-    q('ler').hidden = !endereco;
-  }
   q('ultimo').hidden = !ultimo;
   q('simulacao').hidden = true;
   if (!ultimo) return;
@@ -151,31 +142,6 @@ function aviso(texto) {
   $('aviso').textContent = texto || '';
 }
 
-// "Usar esta aba como Melbet": endereço da aba da frente; o Chrome pergunta a permissão só para ele.
-async function usarMelbet(el) {
-  const erro = el.querySelector('.end-erro');
-  erro.hidden = true;
-  const [aba] = await chrome.tabs.query({ active: true, currentWindow: true });
-  let origem = '';
-  try { origem = new URL((aba && aba.url) || '').origin; } catch (e) { /* sem endereço */ }
-  if (!/^https:\/\//.test(origem)) {
-    erro.hidden = false;
-    erro.textContent = 'Deixe a Melbet aberta na aba da frente e toque de novo.';
-    return;
-  }
-  await pedir('candidatoMelbet', null, aba.url);
-  const deu = await chrome.permissions.request({ origins: [origem + '/*'] }).catch(() => false);
-  if (!deu) {
-    erro.hidden = false;
-    erro.textContent = 'Sem a permissão a extensão não consegue ler a Melbet nesse endereço.';
-    return;
-  }
-  const r = await pedir('usarMelbet', null, aba.url);
-  if (!r || !r.ok) { erro.hidden = false; erro.textContent = (r && r.erro) || 'Não consegui guardar o endereço.'; }
-  else aviso('Pronto: recarregue a aba da Melbet (F5) e abra o Histórico de apostas, ou use "Abrir só a Melbet".');
-  await atualizar();
-}
-
 let vigia = null;
 async function atualizar() {
   const estado = await pedir('estado');
@@ -203,7 +169,6 @@ async function atualizar() {
         else aviso((r && r.erro) || 'Não consegui abrir a casa.');
       });
       q('mais').addEventListener('click', async () => { await pedir('mais', casa); window.close(); });
-      q('usar').addEventListener('click', () => usarMelbet(el));
       q('gravar').addEventListener('click', async () => {
         q('gravar').disabled = true;
         q('gravar').textContent = 'Gravando...';

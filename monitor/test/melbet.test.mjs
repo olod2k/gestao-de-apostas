@@ -1,5 +1,5 @@
-// Melbet pela extensão (dez/2026): leitor do histórico (dados inventados no formato do site), as duas partes da
-// extensão em documentos falsos e o programa do PC (conta criada sozinha, data do jogo, saldo). Também o aviso de login
+// Melbet (dez/2026; a parte da extensão saiu na 2.4.3, o programa do PC continua sabendo ler): leitor do histórico
+// (dados inventados no formato do site) e o programa do PC (conta criada sozinha, data do jogo, saldo). Também o aviso de login
 // caído no Telegram (uma vez por dia e casa), o saldo lido no topo da página e as casas em aprendizado. Sem internet.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -89,119 +89,6 @@ test('leitor: múltipla (data do último jogo), criar aposta no mesmo jogo, sist
   assert.deepEqual(r.ignoradas, { turfe: 1 });
   assert.equal(r.lidas, 2);
   assert.deepEqual(lerApostasMelbet(null).bets, []);
-});
-
-/* ------------------------------------------------------------------
-   Extensão: melbet-pagina.js (dentro da página) num documento falso
-   ------------------------------------------------------------------ */
-function rodarPagina() {
-  const postados = [];
-  const respostasFalsas = new Map();
-  class XHRFalso {
-    constructor() { this.ouvintes = {}; this.status = 0; this.responseType = ''; this.responseText = ''; }
-    addEventListener(ev, fn) { (this.ouvintes[ev] = this.ouvintes[ev] || []).push(fn); }
-    terminar(status, texto) { this.status = status; this.responseText = texto; (this.ouvintes.load || []).forEach((fn) => fn()); }
-  }
-  const abertos = [];
-  XHRFalso.prototype.open = function (metodo, url) { abertos.push([metodo, url]); };
-  const original = (url) => Promise.resolve(respostasFalsas.get(url) || { ok: true, url, clone() { return { text: async () => 'outra' }; } });
-  const win = { fetch: original, XMLHttpRequest: XHRFalso, postMessage: (m, origem) => postados.push({ m: JSON.parse(JSON.stringify(m)), origem }) };
-  vm.runInContext(lerExt('melbet-pagina.js'), vm.createContext({ window: win, location: { href: ORIGEM + '/en/office/history', origin: ORIGEM }, URL, Reflect, Promise }));
-  return { win, postados, respostasFalsas, abertos };
-}
-
-test('extensão: melbet-pagina.js copia só o histórico e o saldo do próprio endereço e devolve a resposta original', async () => {
-  const { win, postados, respostasFalsas, abertos } = rodarPagina();
-  const corpo = lista([aposta()]).corpo;
-  const resp = { ok: true, url: HIST, clone() { return { text: async () => corpo }; } };
-  respostasFalsas.set(HIST, resp);
-  assert.equal(await win.fetch(HIST, { method: 'POST' }), resp, 'a página recebe a mesma resposta');
-  await win.fetch(ORIGEM + '/en/line/football'); // outra página do site: não
-  const espelho = 'https://evil.example.com/bethistory-api/Web/GetBetInfoHistoryWithSummaryByDates';
-  respostasFalsas.set(espelho, { ok: true, url: espelho, clone() { throw new Error('não devia ler'); } });
-  await win.fetch(espelho); // outro site com o mesmo caminho: não
-  respostasFalsas.set(HIST + '?x', { ok: false, url: HIST, clone() { throw new Error('não devia ler'); } });
-  await win.fetch(HIST + '?x'); // resposta com erro: não
-  await new Promise((r) => setTimeout(r, 0));
-  assert.deepEqual(postados, [{ m: { gestaoApostas: 'melbet-resposta', url: HIST, corpo }, origem: ORIGEM }]);
-
-  // saldo pelo XMLHttpRequest, com endereço relativo
-  const x = new win.XMLHttpRequest();
-  x.open('GET', '/account-api/user/balance');
-  x.terminar(200, saldo().corpo);
-  const y = new win.XMLHttpRequest();
-  y.open('GET', '/account-api/user/profile');
-  y.terminar(200, '{"email":"x"}');
-  assert.deepEqual(abertos, [['GET', '/account-api/user/balance'], ['GET', '/account-api/user/profile']], 'o pedido da página segue igual');
-  assert.equal(postados.length, 2);
-  assert.equal(postados[1].m.url, SALDO);
-});
-
-/* ------------------------------------------------------------------
-   Extensão: melbet.js (parte isolada) num documento falso
-   ------------------------------------------------------------------ */
-function rodarMelbet({ hash = '#ler-apostas', logado = true } = {}) {
-  const enviados = [], timers = [];
-  let ouvinte = null;
-  const botoes = (logado ? ['Deposit', 'Bet history'] : ['Log in', 'Registration', 'Sports']).map((t) => ({ textContent: t }));
-  const win = { addEventListener: (ev, fn) => { if (ev === 'message') ouvinte = fn; } };
-  win.top = win;
-  vm.runInContext(lerExt('melbet.js'), vm.createContext({
-    window: win, location: { hash },
-    document: { querySelectorAll: () => botoes, visibilityState: 'hidden' },
-    chrome: { runtime: { sendMessage: (m) => { enviados.push(JSON.parse(JSON.stringify(m))); return Promise.resolve(); } } },
-    setTimeout: (fn, ms) => { const t = { fn, ms, ativo: true }; timers.push(t); return t; },
-    clearTimeout: (t) => { if (t) t.ativo = false; },
-  }));
-  const mandar = (url, corpo, source = win) => ouvinte({ source, data: { gestaoApostas: 'melbet-resposta', url, corpo } });
-  const correr = (ms) => { for (const t of timers.splice(0)) if (t.ativo && t.ms <= ms) t.fn(); else if (t.ativo) timers.push(t); };
-  return { enviados, mandar, correr };
-}
-
-test('extensão: melbet.js junta histórico e saldo e manda ao fundo; não clica; sem login (leitura pedida) avisa', () => {
-  const m = rodarMelbet();
-  m.mandar(SALDO, saldo().corpo);
-  m.mandar(HIST, lista([aposta()]).corpo);
-  m.mandar('https://evil.example.com/x', '{}');
-  m.mandar(HIST, lista([aposta()]).corpo, {}); // de outra janela: ignorado
-  assert.equal(m.enviados.length, 0, 'espera juntar');
-  m.correr(3000);
-  assert.equal(m.enviados.length, 1);
-  const msg = m.enviados[0];
-  assert.equal(msg.tipo, 'melbet-pagina');
-  assert.equal(msg.pagina, 'melbet:historico');
-  assert.deepEqual(msg.respostas.map((r) => r.url), [HIST, SALDO]);
-  assert.deepEqual(msg.diag, { motivo: 'fim', respostas: 1, listas: 1, saldo: true, vis: 'hidden' });
-  assert.equal(lerApostasMelbet(msg.respostas).bets.length, 1, 'o programa do PC entende o que ela mandou');
-  m.correr(8000); m.correr(2000); m.correr(40000);
-  assert.equal(m.enviados.length, 1, 'logado e com a lista: nada de aviso nem de "nada"');
-  // o Lucas muda as datas na lista: vai num novo envio
-  m.mandar(HIST, lista([aposta({ BetId: 2 })]).corpo);
-  m.correr(3000);
-  assert.equal(m.enviados.length, 2);
-
-  // sem login, na leitura pedida: duas olhadas seguidas e avisa
-  const s = rodarMelbet({ logado: false });
-  s.correr(8000);
-  assert.equal(s.enviados.length, 0, 'primeira olhada: pode ser a página carregando');
-  s.correr(2000);
-  assert.equal(s.enviados.length, 1);
-  assert.equal(s.enviados[0].semLogin, true);
-  assert.deepEqual(s.enviados[0].respostas, []);
-  s.correr(40000);
-  assert.equal(s.enviados.length, 1);
-
-  // logado, mas a lista não chegou: "nada" no fim do prazo
-  const n = rodarMelbet();
-  n.correr(8000); n.correr(2000); n.correr(40000);
-  assert.equal(n.enviados.length, 1);
-  assert.equal(n.enviados[0].diag.motivo, 'nada');
-
-  // aberta pelo Lucas (sem #ler-apostas): não olha login nem avisa "nada"
-  const h = rodarMelbet({ hash: '', logado: false });
-  h.correr(8000); h.correr(2000); h.correr(40000);
-  assert.equal(h.enviados.length, 0);
-  assert.doesNotMatch(lerExt('melbet.js').replace(/\/\/.*$/gm, ''), /\.click\s*\(/);
 });
 
 /* ------------------------------------------------------------------

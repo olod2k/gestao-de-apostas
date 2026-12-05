@@ -1,7 +1,7 @@
 // Parte de fundo da extensão (robo/extensao/fundo.js, versão 2.0) com um Chrome falso: só lê quando o Lucas pede
 // (página que ele abre ou botão), "Ler todas as casas agora" numa aba no fundo que fecha no fim, Stake aberta pelo menu
-// do site (recarrega a aba dele uma vez), aviso de login caído, Melbet no endereço que ele escolher e casas em
-// aprendizado. Nada de rede: o programa do PC é falso.
+// do site (recarrega a aba dele uma vez), aviso de login caído (a Melbet saiu na 2.4.3) e casas
+// em aprendizado. Nada de rede: o programa do PC é falso.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -34,7 +34,7 @@ const STAKE = 'https://stake.com/pt/my-bets/sports', STAKE_ENC = 'https://stake.
   DUEL = 'https://duel.com/sports?bt-path=%2Fbets#ler-apostas', WEISS = 'https://weiss.bet/pt-br/sport/betHistory#ler-apostas',
   BETREBELS = 'https://www.betrebels.com/sports?page=betHistory#ler-apostas';
 const MYSTAKE = 'https://mystake.com/sportsbook/mybets#ler-apostas', ONEWIN = 'https://1win.com/betting/bets-history?ler-apostas=1';
-const MELBET = 'https://melbet-03787.pro', MELBET2 = 'https://melbet-04112.pro';
+const MELBET = 'https://melbet-03787.pro'; // só para conferir que as sobras da Melbet saem
 
 function chromeFalso({ programa, permitidas = [] } = {}) {
   const r = {
@@ -115,7 +115,7 @@ test('fundo: nada é lido sozinho — sem alarmes de leitura; a versão antiga p
   const e = await doPopup(r, 'estado');
   assert.equal(e.versao, 2);
   assert.equal(e.leitura.lendo, false);
-  assert.equal(e.casas.melbet.endereco, '');
+  assert.deepEqual(Object.keys(e.casas), ['stake', 'duel', 'weiss', 'betrebels', 'mystake', 'onewin']);
   assert.deepEqual(Object.keys(e.aprendendo), ['marathonbet']);
 });
 
@@ -259,7 +259,7 @@ test('fundo: "Ler todas as casas agora" — uma aba no fundo, as casas uma de ca
   assert.equal(urlDe(r, aba), BETREBELS);
   daPagina(r, aba, 'https://www.betrebels.com/sports?page=betHistory#ler-apostas', { tipo: 'betrebels-pagina', pagina: 'betrebels:processadas', respostas: [{ x: 1 }] });
   await esperar();
-  // Melbet sem endereço escolhido: fica de fora da leitura (a janelinha pede o endereço); depois a MyStake
+  // depois a MyStake
   assert.equal(urlDe(r, aba), MYSTAKE);
   assert.deepEqual(r.abasFechadas, []);
   // a lista vem do quadro de esportes, mas quem manda é a janela principal; mensagem de um quadro é ignorada
@@ -320,10 +320,8 @@ test('fundo: sem login numa leitura pedida — "!" no ícone e aviso para o prog
   assert.equal(urlDe(r, aba), WEISS, 'a leitura segue para a próxima casa');
 });
 
-test('fundo: "Abrir só a ..." — aba na frente, continua aberta no fim; Melbet sem endereço pede o endereço', async () => {
+test('fundo: "Abrir só a ..." — aba na frente, continua aberta no fim', async () => {
   const r = chromeFalso({ programa: () => ({ ok: true, lidas: 1 }) });
-  assert.deepEqual(await doPopup(r, 'ler', { casa: 'melbet' }), { ok: false, erro: 'Abra a Melbet numa aba deste Chrome e toque em "Usar esta aba como Melbet" (aqui na extensão).' });
-  assert.deepEqual(r.abasNovas, []);
   await doPopup(r, 'ler', { casa: 'weiss' });
   await esperar();
   assert.equal(r.abasNovas[0].active, true);
@@ -339,39 +337,27 @@ test('fundo: "Abrir só a ..." — aba na frente, continua aberta no fim; Melbet
   assert.equal(apostas(r).length, 2);
 });
 
-test('fundo: Melbet — "Usar esta aba como Melbet" registra os leitores só no endereço escolhido; espelho novo troca o endereço', async () => {
-  const r = chromeFalso({ programa: () => ({ ok: true, lidas: 1 }) });
-  // sem a permissão do Chrome não guarda nada
-  assert.equal((await doPopup(r, 'usarMelbet', { valor: MELBET + '/en/office/history' })).ok, false);
-  r.permissoes.add(MELBET + '/*');
-  assert.deepEqual(await doPopup(r, 'usarMelbet', { valor: MELBET + '/en/office/history' }), { ok: true, origem: MELBET });
-  assert.deepEqual(r.registrados.map((x) => [x.id, x.matches, x.js, x.world || 'ISOLATED', x.runAt]), [
-    ['melbet-pagina', [MELBET + '/*'], ['melbet-pagina.js'], 'MAIN', 'document_start'],
-    ['melbet', [MELBET + '/*'], ['melbet.js'], 'ISOLATED', 'document_start'],
-  ]);
-  assert.equal((await doPopup(r, 'estado')).casas.melbet.endereco, MELBET);
-  // página da Melbet nesse endereço: lida; de outro endereço: ignorada
-  daPagina(r, 5, MELBET2 + '/en/office/history', { tipo: 'melbet-pagina', pagina: 'melbet:historico', respostas: [{ m: 1 }] });
+test('fundo: sobras da Melbet (até a 2.4.2) saem ao atualizar — leitores registrados, permissão do espelho e dados guardados', async () => {
+  const r = chromeFalso({ permitidas: [MELBET + '/*'] });
+  r.registrados = [
+    { id: 'melbet-pagina', matches: [MELBET + '/*'], js: ['melbet-pagina.js'], world: 'MAIN', runAt: 'document_start' },
+    { id: 'melbet', matches: [MELBET + '/*'], js: ['melbet.js'], runAt: 'document_start' },
+  ];
+  await r.local.set({ melbet: { origem: MELBET } });
+  await r.sessao.set({ 'ultimo:melbet': { em: 1 }, 'pendentes:melbet': [1], candidatoMelbet: MELBET });
+  r.ev.instalou.disparar({ reason: 'update' });
   await esperar();
-  assert.equal(apostas(r).length, 0);
+  assert.deepEqual(r.registrados, []);
+  assert.deepEqual(r.devolvidas, [MELBET + '/*']);
+  assert.equal(r.local.dados.melbet, undefined);
+  assert.deepEqual(Object.keys(r.sessao.dados).filter((k) => /melbet/i.test(k)), []);
+  const e = await doPopup(r, 'estado');
+  assert.equal(e.casas.melbet, undefined, 'a Melbet não aparece mais na janelinha');
+  assert.deepEqual(await doPopup(r, 'ler', { casa: 'melbet' }), { ok: false, erro: 'Casa desconhecida.' });
+  // página de um espelho da Melbet que ainda mande mensagem: ignorada
   daPagina(r, 5, MELBET + '/en/office/history', { tipo: 'melbet-pagina', pagina: 'melbet:historico', respostas: [{ m: 1 }] });
   await esperar();
-  assert.deepEqual(apostas(r).map((m) => m.casa), ['melbet']);
-  // "Abrir só a Melbet" abre o histórico no endereço guardado
-  await doPopup(r, 'ler', { casa: 'melbet' });
-  await esperar();
-  assert.equal(urlDe(r, r.abasNovas[0].id), MELBET + '/en/office/history#ler-apostas');
-
-  // A Melbet mudou de espelho: a janelinha guarda a aba, o Chrome dá a permissão (mesmo se a janelinha fechar na pergunta)
-  await doPopup(r, 'candidatoMelbet', { valor: MELBET2 + '/en' });
-  r.permissoes.add(MELBET2 + '/*');
-  r.ev.permissao.disparar({ origins: [MELBET2 + '/*'] });
-  await esperar();
-  assert.equal((await doPopup(r, 'estado')).casas.melbet.endereco, MELBET2);
-  assert.deepEqual(r.registrados.map((x) => x.matches[0]), [MELBET2 + '/*', MELBET2 + '/*']);
-  assert.deepEqual(r.devolvidas, [MELBET + '/*'], 'a permissão do endereço antigo é devolvida');
-  // endereço que não é https: recusado
-  assert.equal((await doPopup(r, 'usarMelbet', { valor: 'http://melbet.example/' })).ok, false);
+  assert.equal(apostas(r).length, 0);
 });
 
 test('fundo: casa em aprendizado (Marathonbet) — só guarda no PC; de outro site ou casa que já tem leitor, nada', async () => {

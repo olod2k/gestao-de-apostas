@@ -118,7 +118,7 @@ function porCasa(list, banks) {
     .map((g) => linhaCasa(g.nome, g.s));
 }
 
-// bets: fichas do período, sem as da lixeira. conferirTotal: fichas para conferir no app inteiro (fora da lixeira).
+// bets: fichas do período, sem as com deletedAt (lixeira antiga, que saiu em 5/dez/2026; por garantia). conferirTotal: fichas para conferir no app inteiro.
 export function historicoMessage({ periodo: p, banksDoc, bets, conferirTotal = 0 }) {
   const banks = makeBanks(banksDoc);
   const desde = !p.de && bets.length ? bets.reduce((m, b) => (b.date && b.date < m ? b.date : m), '9999-99-99') : '';
@@ -182,7 +182,7 @@ export function dividir(partes, max = MAX_MSG, maxPartes = MAX_PARTES) {
   return msgs;
 }
 
-// bets: fichas pendentes (sem as da lixeira). Devolve as mensagens (uma ou mais) com a lista e o total em jogo.
+// bets: fichas pendentes (sem as com deletedAt, lixeira antiga). Devolve as mensagens (uma ou mais) com a lista e o total em jogo.
 export function abertasMensagens({ banksDoc, bets, now = Date.now() }) {
   const banks = makeBanks(banksDoc);
   const hoje = localDate(now), amanha = shiftDate(hoje, 1);

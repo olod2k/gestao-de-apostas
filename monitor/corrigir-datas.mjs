@@ -5,7 +5,7 @@
 //   node corrigir-datas.mjs             → só mostra o que mudaria (não grava nada no app)
 //   node corrigir-datas.mjs --aplicar   → guarda um backup { id: data antiga } em MONITOR_BACKUP_ARQUIVO e grava só
 //                                         date e updatedAt (os outros aparelhos recebem pela sincronização)
-// Só mexe em ficha criada por coletor (ID "ext-…"), fora da lixeira. Fichas que o Lucas fez e que um coletor só ligou
+// Só mexe em ficha criada por coletor (ID "ext-…"), sem deletedAt (lixeira antiga). Fichas que o Lucas fez e que um coletor só ligou
 // à aposta da casa ficam com a data que ele escreveu. O createdAt não muda (limites e unidade pela hora da aposta).
 //
 // De onde vêm as datas dos jogos:

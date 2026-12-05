@@ -217,8 +217,8 @@ export function maisParecida(cands, odd, stake, date, date2 = date) {
    ------------------------------------------------------------------ */
 // O estado guarda, por aposta da casa, o último status visto e (se não for o ID fixo) qual ficha é ela:
 //   "win" ou "win|<id da ficha>"; "<status>|-" = ficha apagada pelo Lucas, não mexer mais.
-const enc = (status, id) => (id ? status + '|' + id : status);
-const dec = (v) => { const [s, id] = String(v || '').split('|'); return { s, id: id || '' }; };
+export const enc = (status, id) => (id ? status + '|' + id : status);
+export const dec = (v) => { const [s, id] = String(v || '').split('|'); return { s, id: id || '' }; };
 
 // duvida: o que fazer quando várias fichas parecem ser a mesma aposta. 'nova' (padrão, Cloudbet): cria a ficha do
 // coletor com "conferir". 'mais-parecida' (robô da Stake): liga à mais parecida com "conferir", sem criar ficha.

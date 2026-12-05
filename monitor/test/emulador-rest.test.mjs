@@ -114,6 +114,16 @@ test('Firestore REST + login (emuladores): regras valem, casa, cria, liquida, ap
   await put(`${U}/tombstones/m12`, { deletedAt: 1 });
   assert.deepEqual((await store.betsUpdatedSince(9e12 - 1)).map((b) => b.id), ['m10']);
   assert.deepEqual(await store.tombstonesSince(9e12 - 1), ['m11']);
+  // sem lixeira (5/dez/2026): só as fichas antigas com deletedAt numa consulta; exclusão de vez com e sem o registro
+  await put(`${U}/bets/t1`, { id: 't1', date: '2026-11-01', bookie: 'Stake', result: 'win', deletedAt: 5 });
+  assert.deepEqual((await store.trashedBets()).map((b) => b.id), ['t1']);
+  store.deleteBet('t1', { tombstone: false });
+  store.deleteBet('m10', { now: 9e12 + 5 });
+  await store.commit();
+  assert.equal(await bet('t1'), null);
+  assert.equal(await get(`${U}/tombstones/t1`), null, 'lixeira antiga: sem registro de exclusão');
+  assert.equal(await bet('m10'), null);
+  assert.deepEqual(await get(`${U}/tombstones/m10`), { deletedAt: 9e12 + 5 });
   await assert.rejects(openRestStore({ uid: 'outro', idToken: session.idToken }).setting('limits'), (e) => e instanceof FirestoreRestError && e.status === 403);
   store.saveState('limites', { 'dia:b1': '2026-11-30' });
   await store.commit();

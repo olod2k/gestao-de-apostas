@@ -117,10 +117,12 @@ export function openRestStore({ uid, idToken, fetchFn = globalThis.fetch, projec
     async setting(name) { return getDoc('settings/' + name); },
     async state() { return (await getDoc('monitor/state')) || {}; },
     async betsToReview() { return query(fieldFilter('review', 'EQUAL', toValue('conferir'))); },
-    // Todas as fichas (botão "Tudo" do /historico, bot.mjs). Uma consulta só; a lixeira vem junto (deletedAt).
+    // Todas as fichas (botão "Tudo" do /historico, bot.mjs). Uma consulta só.
     async allBets() { return query(); },
-    // Fichas em aberto (/abertas do bot.mjs): só as pendentes, uma consulta; a lixeira vem junto (deletedAt).
+    // Fichas em aberto (/abertas do bot.mjs): só as pendentes, uma consulta.
     async openBets() { return query(fieldFilter('result', 'EQUAL', toValue('pendente'))); },
+    // Fichas da lixeira antiga (com deletedAt; não há lixeira desde 5/dez/2026): só elas, para o esvaziar-lixeira.mjs.
+    async trashedBets() { return query(fieldFilter('deletedAt', 'GREATER_THAN', toValue(0))); },
     // Fichas de uma casa, pelo nome exato (correções únicas, ex.: corrigir-mercados.mjs), sem ler o histórico inteiro.
     async betsOfHouse(house) { return query(fieldFilter('bookie', 'EQUAL', toValue(String(house)))); },
     // Só o que mudou desde ms (cópia local do bot, copia.mjs): fichas com updatedAt maior e exclusões de vez (tombstones).
@@ -176,6 +178,12 @@ export function openRestStore({ uid, idToken, fetchFn = globalThis.fetch, projec
         updateMask: { fieldPaths: [...Object.keys(fields), ...remove].map(fieldPath) },
         currentDocument: { exists: true },
       });
+    },
+    // Exclusão de vez (não há lixeira desde 5/dez/2026). Com o registro de exclusão (tombstones/{id}), como o app faz,
+    // para os aparelhos apagarem também e nenhum coletor recriar a ficha. Só com o OK do Lucas (juntar-duplicadas.mjs).
+    deleteBet(id, { tombstone = true, now = Date.now() } = {}) {
+      ops.push({ delete: name('bets/' + id) });
+      if (tombstone) ops.push({ update: { name: name('tombstones/' + id), fields: toFields({ deletedAt: Math.floor(now) }) } });
     },
     setBalance(accountId, data) { ops.push({ update: { name: name('balances/' + accountId), fields: toFields(data) } }); },
     saveState(key, value) {

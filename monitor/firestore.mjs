@@ -24,6 +24,8 @@ export function openStore({ serviceAccount, uid }) {
     async betsToReview() { return (await betsCol.where('review', '==', 'conferir').get()).docs.map(withId); },
     async allBets() { return (await betsCol.get()).docs.map(withId); },
     async openBets() { return (await betsCol.where('result', '==', 'pendente').get()).docs.map(withId); },
+    // Fichas da lixeira antiga (com deletedAt; não há lixeira desde 5/dez/2026).
+    async trashedBets() { return (await betsCol.where('deletedAt', '>', 0).get()).docs.map(withId); },
     async betsOfHouse(house) { return (await betsCol.where('bookie', '==', String(house)).get()).docs.map(withId); },
     async betsUpdatedSince(ms) { return (await betsCol.where('updatedAt', '>', Math.floor(ms)).get()).docs.map(withId); },
     async tombstonesSince(ms) { return (await user.collection('tombstones').where('deletedAt', '>', Math.floor(ms)).get()).docs.map((s) => s.id); },
@@ -56,6 +58,11 @@ export function openStore({ serviceAccount, uid }) {
       const f = Object.assign({}, fields);
       remove.forEach((k) => { f[k] = FieldValue.delete(); });
       ops.push((b) => b.update(betsCol.doc(id), f));
+    },
+    // Exclusão de vez, com o registro de exclusão (igual ao firestore-rest.mjs).
+    deleteBet(id, { tombstone = true, now = Date.now() } = {}) {
+      ops.push((b) => b.delete(betsCol.doc(id)));
+      if (tombstone) ops.push((b) => b.set(user.collection('tombstones').doc(id), { deletedAt: Math.floor(now) }));
     },
     setBalance(accountId, data) { ops.push((b) => b.set(user.collection('balances').doc(accountId), data)); },
     // Cada coletor só troca o próprio campo do monitor/state.

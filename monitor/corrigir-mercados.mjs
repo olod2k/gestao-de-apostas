@@ -5,7 +5,7 @@
 //   node corrigir-mercados.mjs             → só mostra o que mudaria (não grava nada no app)
 //   node corrigir-mercados.mjs --aplicar   → guarda um backup { id: mercado antigo } em MONITOR_BACKUP_ARQUIVO e grava
 //                                            só market e updatedAt (os outros aparelhos recebem pela sincronização)
-// Só mexe em ficha da Cloudbet fora da lixeira cujo mercado ainda está com o molde (se o Lucas já reescreveu, fica).
+// Só mexe em ficha da Cloudbet sem deletedAt (lixeira antiga) cujo mercado ainda está com o molde (se o Lucas já reescreveu, fica).
 // Ficha sem os dois times (não dá para saber quem é {{home}}) fica como está e aparece na lista.
 // Acesso: FIREBASE_EMAIL e FIREBASE_PASSWORD (login do app; o robo/corrigir-mercados.ps1 tira do cofre do Windows).
 // Roda só no PC (a saída mostra os jogos). Lê só as fichas com o nome da casa das contas da Cloudbet (o coletor grava

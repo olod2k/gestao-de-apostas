@@ -73,6 +73,17 @@ test('Firestore (emulador): casa, cria, liquida, apaga campo e guarda o estado s
   assert.deepEqual(await store.setting('limits'), { stopDay: 5, stopWeek: 0, maxStake: 0 });
   assert.equal(await store.setting('nada'), null);
   assert.deepEqual((await store.betsToReview()).map((b) => b.id), ['m9']);
+  // sem lixeira (5/dez/2026): fichas antigas com deletedAt numa consulta; exclusão de vez com e sem o registro
+  await user.collection('bets').doc('t1').set({ id: 't1', date: '2026-11-01', bookie: 'Stake', result: 'win', deletedAt: 5 });
+  await user.collection('bets').doc('m8').set({ id: 'm8', date: '2026-11-01', bookie: 'Stake', result: 'win' });
+  assert.deepEqual((await store.trashedBets()).map((b) => b.id), ['t1']);
+  store.deleteBet('t1', { tombstone: false });
+  store.deleteBet('m8', { now: T0 + 9 });
+  await store.commit();
+  assert.equal((await user.collection('bets').doc('t1').get()).exists, false);
+  assert.equal((await user.collection('tombstones').doc('t1').get()).exists, false);
+  assert.equal((await user.collection('bets').doc('m8').get()).exists, false);
+  assert.deepEqual((await user.collection('tombstones').doc('m8').get()).data(), { deletedAt: T0 + 9 });
   await user.collection('settings').doc('monitor').set({ accounts: [account] });
   const { main: resumo } = await import('../resumo.mjs');
   const sent = [], logs = [];

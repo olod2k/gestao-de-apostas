@@ -90,9 +90,35 @@ async def main():
         await pg.fill('#f-cashout','30'); await pg.wait_for_timeout(100)
         print('cashout preview', await pg.text_content('#preview-value'))
         await pg.click('#submit-btn'); await pg.wait_for_timeout(300)
+        # excluir (sem lixeira desde 5/dez/2026): sempre com confirmação, que diz que não dá para desfazer; apaga de vez
+        dialogs = []
+        def responder(aceitar):
+            async def h(d):
+                dialogs.append(d.message)
+                await (d.accept() if aceitar else d.dismiss())
+            pg.once('dialog', h)
+        ids = lambda: pg.evaluate("JSON.parse(localStorage.getItem('bets')).map(b=>b.id)")
+        alvo = await pg.get_attribute('#ledger [data-edit] >> nth=1', 'data-edit')
         await pg.click('#ledger [data-edit] >> nth=1'); await pg.wait_for_timeout(200)
-        await pg.click('#delete-btn'); await pg.click('#delete-btn'); await pg.wait_for_timeout(300)
-        print('count after trash', await pg.text_content('#f-count'))
+        confere('botão da ficha diz "Excluir" (não "lixeira")', (await pg.text_content('#delete-btn')).strip() == 'Excluir', await pg.text_content('#delete-btn'))
+        responder(False); await pg.click('#delete-btn'); await pg.wait_for_timeout(200)
+        confere('cancelar a confirmação não exclui', alvo in await ids() and 'Não dá para desfazer' in (dialogs[-1] if dialogs else ''), dialogs[-1:])
+        responder(True); await pg.click('#delete-btn'); await pg.wait_for_timeout(300)
+        bs = await pg.evaluate("JSON.parse(localStorage.getItem('bets'))")
+        confere('excluir pela ficha apaga de vez (nada fica com deletedAt)', alvo not in [x['id'] for x in bs] and not any('deletedAt' in x for x in bs), alvo)
+        print('count after delete', await pg.text_content('#f-count'))
+        alvo = await pg.get_attribute('#ledger [data-del] >> nth=0', 'data-del')
+        n = len(dialogs)
+        responder(True); await pg.click('#ledger [data-del] >> nth=0'); await pg.wait_for_timeout(300)
+        confere('excluir pela lista pede confirmação e apaga de vez', len(dialogs) == n + 1 and alvo not in await ids(), dialogs[-1:])
+        await pg.click('#sel-toggle'); await pg.wait_for_timeout(150)
+        sel = await pg.evaluate("[...document.querySelectorAll('#ledger [data-row]')].slice(0,2).map(r=>r.dataset.row)")
+        await pg.click('#ledger .sel-box >> nth=0'); await pg.click('#ledger .sel-box >> nth=1')
+        confere('seleção em lote tem o botão "Excluir"', (await pg.text_content('#bulk-del')).strip() == 'Excluir')
+        antes = len(await ids())
+        responder(True); await pg.click('#bulk-del'); await pg.wait_for_timeout(300)
+        depois = await ids()
+        confere('excluir em lote pede confirmação e apaga as 2 de vez', len(depois) == antes - 2 and not set(sel) & set(depois) and '2 fichas' in dialogs[-1], dialogs[-1:])
         # análise
         await pg.click('.bottomnav [data-nav=analise]'); await pg.wait_for_timeout(200)
         print('kpis:', (await pg.text_content('#kpis'))[:400])
@@ -101,7 +127,8 @@ async def main():
         await pg.click('.bottomnav [data-nav=banca]'); await pg.wait_for_timeout(200)
         await pg.fill('#tx-house','Bet365'); await pg.fill('#tx-amount','500'); await pg.click('#tx-save'); await pg.wait_for_timeout(200)
         print('houses', await pg.text_content('#houses-body'))
-        print('trash', await pg.text_content('#trash-meta'))
+        confere('Banca e dados sem cartão de lixeira', await pg.query_selector('#trash-meta') is None and await pg.query_selector('#trash-list') is None)
+        confere('"Excluir todo o histórico" avisa que apaga para sempre', 'Apaga para sempre' in (await pg.text_content('#wipe-meta')), await pg.text_content('#wipe-meta'))
         # monitor (fase 1): contas monitoradas
         await pg.click('#acc-new'); await pg.fill('#acc-house', 'Cloudbet'); await pg.wait_for_timeout(50)
         confere('Cloudbet sugere o coletor "API oficial"', await pg.input_value('#acc-collector') == 'api')
@@ -124,7 +151,12 @@ async def main():
           b.push({ id:'ext-stake-999', date:'2026-11-20', bookie:'Stake', team1:'Lakers', team2:'Celtics', teams:'Lakers x Celtics', market:'Lakers -3.5', sport:'Basquete', kind:'simples', bankId:'principal',
             result:'pendente', stake:30, odd:1.9, profit:0, createdAt:now, updatedAt:now, account:'Stake principal', source:'robo', extId:'999', orig:{currency:'BRL', stake:30, payout:57}, review:'conferir' });
           localStorage.setItem('bets', JSON.stringify(b)); }""")
+        # lixeira antiga guardada no aparelho (antes de 5/dez/2026): some ao abrir o app
+        await pg.evaluate("""() => { const b = JSON.parse(localStorage.getItem('bets'));
+          b.push({ id:'velha-lixeira', date:'2026-11-01', bookie:'X', team1:'A', team2:'B', teams:'A x B', market:'m', result:'win', stake:10, odd:2, profit:10, createdAt:1, updatedAt:1, deletedAt:5 });
+          localStorage.setItem('bets', JSON.stringify(b)); }""")
         await pg.goto(APP + '#painel'); await pg.reload(); await pg.wait_for_timeout(600)
+        confere('lixeira antiga guardada no aparelho some ao abrir', not await pg.evaluate("JSON.parse(localStorage.getItem('bets')).some(b=>b.deletedAt || b.id==='velha-lixeira')"))
         confere('painel avisa que há ficha para conferir', await pg.is_visible('#review-banner'), await pg.text_content('#review-banner-text'))
         await pg.click('#review-banner-btn'); await pg.wait_for_timeout(300)
         confere('"Ver fichas" filtra o histórico só nas fichas para conferir', (await pg.text_content('#f-count')).startswith('1 de'), await pg.text_content('#f-count'))

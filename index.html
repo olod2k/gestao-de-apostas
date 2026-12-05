@@ -339,7 +339,6 @@
   .icon-act{width:34px;min-height:34px;padding:0;display:grid;place-items:center;border-radius:9px;}
   .icon-act svg{width:17px;height:17px;}
   .r-actions .icon-act.danger:hover{background:var(--loss-dim);color:var(--loss-text);}
-  .r-actions .icon-act.armed,.r-actions .icon-act.armed:hover{background:var(--loss);border-color:var(--loss);color:#fff;animation:popIn .2s var(--ease-spring);}
   @media(max-width:900px){.icon-act{width:40px;min-height:40px;}}
   .load-more{display:flex;align-items:center;justify-content:center;gap:14px;margin-top:14px;font-size:12.5px;color:var(--text-muted);}
   @media(max-width:900px){
@@ -984,7 +983,7 @@
             <button type="submit" class="btn-primary" id="submit-btn">Registrar ficha</button>
             <button type="button" class="btn-ghost" id="repeat-btn">Repetir último confronto</button>
             <button type="button" class="btn-ghost" id="cancel-btn" style="display:none;">Cancelar edição</button>
-            <button type="button" class="btn-danger" id="delete-btn" style="display:none;">Mover p/ lixeira</button>
+            <button type="button" class="btn-danger" id="delete-btn" style="display:none;">Excluir</button>
           </div>
         </div>
       </div>
@@ -1109,11 +1108,6 @@
             <p class="status-line" id="imp-status"></p>
           </div>
           <div class="row-item">
-            <div><div class="name">Lixeira</div><div class="meta" id="trash-meta">Vazia</div></div>
-            <div class="acts"><button type="button" class="btn-sm" id="trash-toggle">Abrir</button></div>
-          </div>
-          <div id="trash-list" style="display:none;"></div>
-          <div class="row-item">
             <div><div class="name">Excluir todo o histórico</div><div class="meta" id="wipe-meta">—</div></div>
             <div class="acts"><button type="button" class="btn-sm btn-danger" id="wipe-btn">Excluir tudo</button></div>
           </div>
@@ -1208,7 +1202,7 @@
   <span class="bulk-count" id="bulk-count">0 selecionadas</span>
   <button type="button" class="btn-sm btn-ghost" id="bulk-all"><span class="long">Selecionar todas</span><span class="short">Todas</span></button>
   <button type="button" class="btn-sm" id="bulk-edit">Editar</button>
-  <button type="button" class="btn-sm btn-danger" id="bulk-trash">Lixeira</button>
+  <button type="button" class="btn-sm btn-danger" id="bulk-del">Excluir</button>
   <button type="button" class="btn-sm btn-ghost" id="bulk-close" aria-label="Sair da seleção">✕</button>
 </div>
 <dialog class="sheet" id="bulk-dialog" aria-labelledby="bulk-title">
@@ -1240,7 +1234,7 @@
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/12.1.0/firebase-app.js";
   import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/12.1.0/firebase-auth.js";
-  import { getFirestore, collection, doc, getDoc, getDocs, setDoc, deleteDoc, query, where, onSnapshot } from "https://www.gstatic.com/firebasejs/12.1.0/firebase-firestore.js";
+  import { getFirestore, collection, doc, getDoc, getDocs, setDoc, query, where, limit, onSnapshot, writeBatch } from "https://www.gstatic.com/firebasejs/12.1.0/firebase-firestore.js";
 
   // Mesmo projeto Firebase do HTML anterior: as apostas já salvas continuam aparecendo.
   const firebaseConfig = {
@@ -1287,10 +1281,29 @@
       };
       cb.loadDeletedSince = async (ms) => (await getDocs(query(collection(db,'users',auth.currentUser.uid,'tombstones'), where('deletedAt','>',ms)))).docs.map(d => d.id);
       cb.save = (bet) => setDoc(doc(db,'users',auth.currentUser.uid,'bets',bet.id), clean(bet));
-      cb.remove = async (id) => { await Promise.all([
-        deleteDoc(doc(db,'users',auth.currentUser.uid,'bets',id)),
-        setDoc(doc(db,'users',auth.currentUser.uid,'tombstones',id), { deletedAt: Date.now() })
-      ]); };
+      // Exclusão de vez (não há lixeira desde 5/dez/2026): apaga a ficha e grava o registro de exclusão (tombstones/{id}),
+      // para os outros aparelhos apagarem também. Em lotes de 200 fichas (400 gravações; o limite do lote é 500).
+      cb.removeMany = async (ids) => {
+        const uid = auth.currentUser.uid, now = Date.now();
+        for(let i = 0; i < ids.length; i += 200){
+          const batch = writeBatch(db);
+          ids.slice(i, i + 200).forEach(id => {
+            batch.delete(doc(db,'users',uid,'bets',id));
+            batch.set(doc(db,'users',uid,'tombstones',id), { deletedAt: now });
+          });
+          await batch.commit();
+        }
+      };
+      cb.remove = (id) => cb.removeMany([id]);
+      // Limpeza dos registros de exclusão antigos (cada leitura custa 1 da cota; depois de apagados, não custam mais).
+      cb.pruneTombstones = async (before) => {
+        const snap = await getDocs(query(collection(db,'users',auth.currentUser.uid,'tombstones'), where('deletedAt','<',before), limit(400)));
+        if(snap.empty) return 0;
+        const batch = writeBatch(db);
+        snap.docs.forEach(d => batch.delete(d.ref));
+        await batch.commit();
+        return snap.size;
+      };
       cb.loadSetting = async (key) => { const s = await getDoc(doc(db,'users',auth.currentUser.uid,'settings',key)); return s.exists() ? s.data() : null; };
       cb.saveSetting = (key, data) => setDoc(doc(db,'users',auth.currentUser.uid,'settings',key), clean(data));
       // Leitura de print com o Gemini via Firebase AI Logic (plano gratuito, sem chave no código).
@@ -1515,12 +1528,18 @@ const BACKUP_KEY = 'apostas_last_backup_v1';
 const FULL_SYNC_INTERVAL_MS = 7*24*60*60*1000;
 // Folga para relógios de aparelhos diferentes: pede de novo o que mudou nos 10 min antes da última sincronização.
 const SYNC_MARGIN_MS = 10*60*1000;
-const TRASH_DAYS = 30;
+// Registros de exclusão (tombstones) só servem para a sincronização "só o que mudou", que nunca pede mais de 7 dias
+// para trás (depois disso o aparelho baixa tudo de novo; o bot do PC também relê tudo a cada 7 dias). Ficam 30 dias,
+// com folga, e o app apaga os mais velhos a cada download completo.
+const TOMBSTONE_KEEP_MS = 30*24*60*60*1000;
 let bets = [];
 let loaded = false;
 let syncState = { kind:'', text:'Modo local' };
 
-const live = () => bets.filter(b => !b.deletedAt);
+// Sem lixeira (pedido do Lucas, 5/dez/2026): toda exclusão é de vez. Ficha com deletedAt (lixeira antiga, ou marcada por
+// um aparelho ainda com a versão antiga do app) nunca entra em "bets"; as que vierem da nuvem são apagadas lá também.
+const isTrashed = (b) => !b || !!b.deletedAt;
+const live = () => bets;
 const scope = () => isAll() ? live() : live().filter(b => betBankId(b) === settings.banks.active);
 const team1Of = (b) => b.team1 || (b.teams ? b.teams.split(' x ')[0] : '') || '';
 const team2Of = (b) => b.team2 || (b.teams ? (b.teams.split(' x ')[1] || '') : '') || '';
@@ -1542,7 +1561,7 @@ async function saveBetCloud(bet){
   bet.updatedAt = Date.now();
   const c = window.cloudBets;
   if(c?.user && c.save){
-    try{ await c.save(bet); }
+    try{ await c.save(bet); markSynced([bet.id]); }
     catch(e){
       console.warn(e);
       setSync('err','Falha ao sincronizar');
@@ -1557,16 +1576,48 @@ async function uploadMany(list, onProgress){
   const c = window.cloudBets;
   if(!(c?.user && c.save)) return;
   for(let i = 0; i < list.length; i += 150){
-    const chunk = list.slice(i, i + 150);
-    await Promise.all(chunk.map(b => { b.updatedAt = b.updatedAt || Date.now(); return c.save(b).catch(e => console.warn(e)); }));
+    const chunk = list.slice(i, i + 150), ok = [];
+    await Promise.all(chunk.map(b => { b.updatedAt = b.updatedAt || Date.now(); return c.save(b).then(() => ok.push(b.id), e => console.warn(e)); }));
+    markSynced(ok);
     if(onProgress) onProgress(Math.min(i + 150, list.length), list.length);
   }
 }
 
+// Fichas que já estão na nuvem. No download completo, ficha daqui que sumiu da nuvem e está nesta lista foi excluída em
+// outro aparelho (sai daqui); as que não estão nunca subiram (sobem agora). Por isso cada gravação que dá certo entra já.
+function markSynced(ids){
+  if(!ids.length) return;
+  try{
+    const s = new Set(JSON.parse(localStorage.getItem(SYNCED_IDS_KEY) || '[]'));
+    ids.forEach(id => s.add(id));
+    localStorage.setItem(SYNCED_IDS_KEY, JSON.stringify([...s]));
+  }catch(e){}
+}
+
+// Exclusão de vez na nuvem (com o registro de exclusão para os outros aparelhos). Quem chama já pediu a confirmação.
+async function cloudRemove(ids){
+  const c = window.cloudBets;
+  if(!ids.length) return;
+  if(!(c?.user && c.removeMany)){
+    if(c?.configured && !c?.user) showToast('Você não está logado', 'A exclusão valeu só neste aparelho. Entre na sua conta (aba Banca) e exclua de novo para apagar na nuvem.', 'err');
+    return;
+  }
+  try{ await c.removeMany(ids); }
+  catch(e){ console.warn(e); showToast('Exclusão não confirmada na nuvem', 'A ficha pode reaparecer ao sincronizar. Tente excluir de novo com internet estável.', 'err'); }
+}
+// Ficha marcada como lixeira que veio da nuvem (aparelho com a versão antiga do app): apaga de vez lá também, em silêncio.
+function dropRemoteTrash(list){
+  const ids = list.filter(isTrashed).map(b => b && b.id).filter(Boolean);
+  if(ids.length && window.cloudBets?.removeMany) window.cloudBets.removeMany(ids).catch(e => console.warn('Lixeira antiga', e));
+  return new Set(ids);
+}
+
 async function fullSyncFromCloud(){
   const c = window.cloudBets;
-  const remote = await c.load();
-  const remoteIds = new Set(remote.map(b => b.id));
+  const all = await c.load();
+  const remoteIds = new Set(all.map(b => b.id));
+  const trashed = dropRemoteTrash(all);
+  const remote = all.filter(b => !trashed.has(b.id));
   let lastSynced = [];
   try{ lastSynced = JSON.parse(localStorage.getItem(SYNCED_IDS_KEY) || '[]'); }catch(e){}
   const lastSyncedSet = new Set(lastSynced);
@@ -1574,29 +1625,41 @@ async function fullSyncFromCloud(){
   const toUpload = localOnly.filter(b => !lastSyncedSet.has(b.id));
   const needsBackfill = remote.filter(b => !b.updatedAt);
   needsBackfill.forEach(b => { b.updatedAt = b.createdAt || Date.now(); });
+  // Na lista do que está na nuvem: só o que veio dela e o que subir agora sem erro (o que falhar sobe na próxima vez,
+  // em vez de ser tomado por excluído em outro aparelho).
+  try{ localStorage.setItem(SYNCED_IDS_KEY, JSON.stringify(remote.map(b => b.id))); }catch(e){}
   if(needsBackfill.length) await uploadMany(needsBackfill);
   if(toUpload.length) await uploadMany(toUpload.map(b => { b.updatedAt = Date.now(); return b; }));
   bets = [...remote, ...toUpload];
   saveBets();
-  try{ localStorage.setItem(SYNCED_IDS_KEY, JSON.stringify(bets.map(b => b.id))); }catch(e){}
   const now = Date.now();
   try{ localStorage.setItem(LAST_SYNC_KEY, String(now)); localStorage.setItem(LAST_FULL_SYNC_KEY, String(now)); }catch(e){}
+  // Registros de exclusão com mais de 30 dias: nenhum aparelho precisa mais deles (ver TOMBSTONE_KEEP_MS).
+  if(c.pruneTombstones) c.pruneTombstones(now - TOMBSTONE_KEEP_MS).catch(e => console.warn('Limpeza das exclusões', e));
 }
 
 async function incrementalSyncFromCloud(){
   const c = window.cloudBets;
-  let last = 0;
-  try{ last = parseInt(localStorage.getItem(LAST_SYNC_KEY) || '0', 10) || 0; }catch(e){}
-  if(!last) return fullSyncFromCloud();
+  let last = 0, lastFull = 0;
+  try{
+    last = parseInt(localStorage.getItem(LAST_SYNC_KEY) || '0', 10) || 0;
+    lastFull = parseInt(localStorage.getItem(LAST_FULL_SYNC_KEY) || '0', 10) || 0;
+  }catch(e){}
+  // "Só o que mudou" nunca vai mais de 7 dias para trás (ex.: app aberto num PC que dormiu semanas): baixa tudo. É isso
+  // que deixa apagar os registros de exclusão depois de 30 dias.
+  if(!last || !lastFull || Date.now() - lastFull > FULL_SYNC_INTERVAL_MS) return fullSyncFromCloud();
   const since = last - SYNC_MARGIN_MS;
-  const [changed, deletedIds] = await Promise.all([c.loadSince(since), c.loadDeletedSince(since)]);
-  if(changed.length || deletedIds.length){
+  const [changedAll, deletedIds] = await Promise.all([c.loadSince(since), c.loadDeletedSince(since)]);
+  const trashed = dropRemoteTrash(changedAll);
+  const changed = changedAll.filter(b => !trashed.has(b.id));
+  if(changed.length || deletedIds.length || trashed.size){
     const byId = new Map(bets.map(b => [b.id, b]));
     changed.forEach(b => byId.set(b.id, b));
     deletedIds.forEach(id => byId.delete(id));
+    trashed.forEach(id => byId.delete(id));
     bets = Array.from(byId.values());
     saveBets();
-    try{ localStorage.setItem(SYNCED_IDS_KEY, JSON.stringify(bets.map(b => b.id))); }catch(e){}
+    markSynced(changed.map(b => b.id));
   }
   try{ localStorage.setItem(LAST_SYNC_KEY, String(Date.now())); }catch(e){}
 }
@@ -1604,6 +1667,11 @@ async function incrementalSyncFromCloud(){
 async function loadBets(){
   try{ const saved = localStorage.getItem(STORAGE_KEY); bets = saved ? JSON.parse(saved) : []; if(!Array.isArray(bets)) bets = []; }
   catch(e){ bets = []; }
+  // Lixeira antiga guardada neste aparelho: sai só daqui (na nuvem ela foi apagada de vez em 5/dez/2026; se ainda
+  // houver alguma lá, o download completo apaga).
+  const n = bets.length;
+  bets = bets.filter(b => !isTrashed(b));
+  if(bets.length !== n) saveBets();
   const c = window.cloudBets;
   if(c?.user && c.load){
     setSync('warn','Sincronizando…');
@@ -1620,7 +1688,6 @@ async function loadBets(){
       showToast('Não foi possível carregar da nuvem', 'Mostrando os últimos dados salvos neste aparelho — podem estar desatualizados.', 'err');
     }
   }
-  purgeOldTrash();
   loaded = true;
   render();
 }
@@ -1641,15 +1708,18 @@ function startWatch(){
   }catch(e){ console.warn('Tempo real', e); }
 }
 // Junta o que chegou de outro aparelho. Ignora o "eco" das próprias gravações (mesmo updatedAt).
-function applyRemote(changed, deletedIds){
+function applyRemote(changedAll, deletedIds){
   const byId = new Map(bets.map(b => [b.id, b]));
   let dirty = 0;
+  const trashed = dropRemoteTrash(changedAll);
+  const changed = changedAll.filter(b => !trashed.has(b.id));
   changed.forEach(r => { const l = byId.get(r.id); if(!l || (r.updatedAt || 0) > (l.updatedAt || 0)){ byId.set(r.id, r); dirty++; } });
-  deletedIds.forEach(id => { if(byId.delete(id)) dirty++; });
+  deletedIds.concat([...trashed]).forEach(id => { if(byId.delete(id)) dirty++; });
   if(!dirty) return;
   bets = Array.from(byId.values());
   saveBets();
-  try{ localStorage.setItem(SYNCED_IDS_KEY, JSON.stringify(bets.map(b => b.id))); localStorage.setItem(LAST_SYNC_KEY, String(Date.now())); }catch(e){}
+  markSynced(changed.map(b => b.id));
+  try{ localStorage.setItem(LAST_SYNC_KEY, String(Date.now())); }catch(e){}
   lastRefresh = Date.now();
   if(window.cloudBets?.user) setSync('ok', 'Sincronizado agora · ' + (window.cloudBets.user.email || 'conta'));
   render();
@@ -1676,12 +1746,6 @@ async function refreshOnReturn(){
 document.addEventListener('visibilitychange', refreshOnReturn);
 window.addEventListener('focus', refreshOnReturn);
 window.addEventListener('online', () => { lastRefresh = 0; refreshOnReturn(); });
-
-function purgeOldTrash(){
-  const limit = Date.now() - TRASH_DAYS*24*60*60*1000;
-  const old = bets.filter(b => b.deletedAt && b.deletedAt < limit);
-  old.forEach(b => purgeBet(b.id, true));
-}
 
 /* ============================================================
    ESTATÍSTICAS
@@ -2362,19 +2426,12 @@ function renderHistorico(){
   }).join('');
   $$('[data-edit]', ledger).forEach(btn => btn.addEventListener('click', () => editBet(btn.dataset.edit)));
   $$('[data-review]', ledger).forEach(el => el.addEventListener('click', (e) => { if(selMode) return; e.stopPropagation(); editBet(el.dataset.review); }));
-  // Excluir direto da lista: apaga para sempre, sem lixeira. Primeiro toque arma, segundo (em até 3 s) confirma.
+  // Excluir direto da lista: apaga para sempre (não há lixeira), depois da confirmação.
   $$('[data-del]', ledger).forEach(btn => btn.addEventListener('click', () => {
-    if(!btn.classList.contains('armed')){
-      $$('[data-del].armed', ledger).forEach(o => o.classList.remove('armed'));
-      btn.classList.add('armed'); btn.title = 'Toque de novo para excluir';
-      showToast('Toque de novo na lixeira para excluir', 'A ficha será apagada para sempre, sem passar pela lixeira.');
-      clearTimeout(btn._t); btn._t = setTimeout(() => { btn.classList.remove('armed'); btn.title = 'Excluir'; }, 3000);
-      return;
-    }
-    clearTimeout(btn._t);
-    const b = bets.find(x => x.id === btn.dataset.del);
-    purgeBet(btn.dataset.del);
-    showToast('Ficha excluída', b ? (eventOf(b) || b.market || '') : '', 'ok');
+    const b = bets.find(x => x.id === btn.dataset.del); if(!b) return;
+    if(!confirmDelete([b])) return;
+    deleteBets([b.id]);
+    showToast('Ficha excluída', eventOf(b) || b.market || '', 'ok');
     render();
   }));
   $$('[data-status]', ledger).forEach(sel => sel.addEventListener('change', () => updateStatus(sel.dataset.status, sel.value)));
@@ -2393,7 +2450,7 @@ function updateBulkBar(){
   const allSel = lastHistList.length > 0 && lastHistList.every(b => selected.has(b.id));
   $('bulk-all').querySelector('.long').textContent = allSel ? 'Limpar seleção' : `Selecionar todas (${lastHistList.length})`;
   $('bulk-all').querySelector('.short').textContent = allSel ? 'Limpar' : 'Todas';
-  $('bulk-edit').disabled = $('bulk-trash').disabled = nSel === 0;
+  $('bulk-edit').disabled = $('bulk-del').disabled = nSel === 0;
   $('sel-toggle').classList.toggle('active', selMode);
   $('sel-toggle').setAttribute('aria-pressed', String(selMode));
   $('sel-toggle').textContent = selMode ? 'Cancelar seleção' : 'Selecionar';
@@ -2422,21 +2479,31 @@ $('ledger').addEventListener('keydown', (e) => {
 });
 document.addEventListener('keydown', (e) => { if(e.key === 'Escape' && selMode && !$('bulk-dialog').open) exitSel(); });
 
-// Move uma lista de fichas para a lixeira (aqui e na nuvem).
-async function trashMany(list){
-  const now = Date.now();
-  list.forEach(b => { b.deletedAt = now; b.updatedAt = now; });
+// Exclusão de vez (não há lixeira desde 5/dez/2026): tira daqui e da nuvem. Quem chama já pediu a confirmação.
+function deleteBets(ids){
+  const set = new Set(ids);
+  if(!set.size) return;
+  bets = bets.filter(b => !set.has(b.id));
   saveBets();
-  render();
-  await uploadMany(list);
+  cloudRemove([...set]);
 }
-$('bulk-trash').addEventListener('click', async () => {
+// Confirmação de toda exclusão: diz o que sai e que não dá para desfazer.
+function confirmDelete(list){
+  if(list.length === 1){
+    const b = list[0];
+    const desc = [eventOf(b) || b.market || 'Ficha sem evento', [dateBR(b.date), b.bookie].filter(Boolean).join(' · ')].filter(Boolean).join('\n');
+    return window.confirm(`Excluir esta ficha para sempre?\n\n${desc}\n\nNão dá para desfazer.`);
+  }
+  return window.confirm(`Excluir para sempre ${list.length} fichas?\n\nNão dá para desfazer.`);
+}
+$('bulk-del').addEventListener('click', () => {
   const list = bets.filter(b => selected.has(b.id));
   if(!list.length) return;
-  if(!window.confirm(`Mover ${list.length} ficha(s) para a lixeira?\n\nDá para restaurar por ${TRASH_DAYS} dias em Banca e dados → Lixeira.`)) return;
+  if(!confirmDelete(list)) return;
   selMode = false; selected.clear();
-  await trashMany(list);
-  showToast('Fichas na lixeira', `${list.length} ficha(s) movida(s). Dá para restaurar por ${TRASH_DAYS} dias.`, 'ok');
+  deleteBets(list.map(b => b.id));
+  render();
+  showToast('Fichas excluídas', `${list.length} ficha(s) apagada(s) para sempre.`, 'ok');
 });
 
 // Edição em lote
@@ -2593,7 +2660,6 @@ function resetForm(){
   $('form-title').textContent = 'Nova ficha';
   $('cancel-btn').style.display = 'none';
   $('delete-btn').style.display = 'none';
-  $('delete-btn').textContent = 'Mover p/ lixeira';
   if(view === 'nova') $('view-title').textContent = 'Nova ficha';
   updatePreview(); updateWarnings();
 }
@@ -2669,7 +2735,6 @@ function editBet(id){
   const b = bets.find(x => x.id === id); if(!b) return;
   if(needsReview(b)) setTimeout(() => showToast('Confira esta aposta', 'O monitor não teve certeza de qual ficha era esta aposta. Confira os dados e salve: o selo "conferir" sai.'), 50);
   editingId = id; confirmArmed = false;
-  pendingDelete.delete(id);
   applyStakeMode('reais');
   $('f-data').value = b.date || todayISO();
   $('f-sport').value = b.sport || '';
@@ -2689,24 +2754,18 @@ function editBet(id){
   $('form-title').textContent = 'Editando ficha';
   $('cancel-btn').style.display = '';
   $('delete-btn').style.display = '';
-  $('delete-btn').textContent = 'Mover p/ lixeira';
   setView('nova');
   $('view-title').textContent = 'Editar ficha';
   setTimeout(() => $('bet-form').scrollIntoView({behavior:'smooth', block:'start'}), 30);
 }
 
-const pendingDelete = new Set();
-$('delete-btn').addEventListener('click', async () => {
+$('delete-btn').addEventListener('click', () => {
   if(!editingId) return;
-  const id = editingId, btn = $('delete-btn');
-  if(!pendingDelete.has(id)){ pendingDelete.add(id); btn.textContent = 'Confirmar?'; setTimeout(() => { pendingDelete.delete(id); if(editingId === id) btn.textContent = 'Mover p/ lixeira'; }, 3000); return; }
-  pendingDelete.delete(id);
-  const b = bets.find(x => x.id === id); if(!b) return;
-  b.deletedAt = Date.now();
-  saveBets();
-  await saveBetCloud(b);
+  const b = bets.find(x => x.id === editingId); if(!b) return;
+  if(!confirmDelete([b])) return;
+  deleteBets([b.id]);
   resetForm();
-  showToast('Ficha na lixeira', `Fica lá por ${TRASH_DAYS} dias — dá para restaurar na aba Banca.`, 'ok');
+  showToast('Ficha excluída', eventOf(b) || b.market || '', 'ok');
   setView('historico');
 });
 
@@ -3117,7 +3176,7 @@ function renderBanca(){
     persistSetting('houses'); renderBanca();
   }));
 
-  // backup / lixeira / import
+  // backup / excluir tudo / import
   const lastBk = parseInt(localStorage.getItem(BACKUP_KEY) || '0', 10) || 0;
   $('backup-meta').textContent = lastBk ? `Último baixado neste aparelho: ${new Date(lastBk).toLocaleString('pt-BR')}` : 'Nenhum backup baixado ainda neste aparelho.';
   if(!$('imp-unit').value) $('imp-unit').value = round2(unitValue($('imp-bank').value || targetBankId()));
@@ -3125,7 +3184,7 @@ function renderBanca(){
   $('ai-auto').checked = settings.prefs.autoCheck !== false;
   $('ai-auto').closest('.check-row').style.display = AI_CHECK_ON ? '' : 'none';
   $('ai-status').textContent = settings.prefs.aiModel ? 'Usando o modelo que você escolheu.' : 'Usando o modelo padrão (troca sozinho para outro se este sair do ar).';
-  renderTrash();
+  renderWipe();
   renderAccounts();
   updateCloudUI();
 }
@@ -3193,7 +3252,6 @@ $('tx-save').addEventListener('click', () => {
 });
 $('tx-toggle').addEventListener('click', () => { const l = $('tx-list'), h = l.style.display === 'none'; l.style.display = h ? 'block' : 'none'; $('tx-toggle').textContent = h ? 'Ocultar depósitos e saques ▴' : 'Ver depósitos e saques ▾'; });
 
-// ---- lixeira ----
 /* ---- contas monitoradas (settings/monitor) ---- */
 let accEditing = null;
 function renderAccounts(){
@@ -3253,40 +3311,22 @@ $('review-banner-btn').addEventListener('click', () => {
   setView('historico');
 });
 
-function renderTrash(){
-  const T = bets.filter(b => b.deletedAt).sort((a,b) => b.deletedAt - a.deletedAt);
+function renderWipe(){
   const W = scope();
-  $('wipe-meta').textContent = W.length ? `Move para a lixeira as ${W.length} ficha(s) ${isAll() ? 'de todas as bancas' : 'da banca ' + bankById(settings.banks.active).name}. Baixa um backup antes e dá para restaurar por ${TRASH_DAYS} dias.` : 'Nenhuma ficha para excluir nesta banca.';
-  $('trash-meta').textContent = T.length ? `${T.length} ficha(s) · apagadas de vez após ${TRASH_DAYS} dias` : 'Vazia';
-  $('trash-list').innerHTML = T.length ? T.map(b => {
-    const days = Math.max(0, TRASH_DAYS - Math.floor((Date.now() - b.deletedAt) / 864e5));
-    return `<div class="row-item"><div><div class="name">${esc(eventOf(b) || b.market || '—')}</div><div class="meta">${dateBR(b.date)} · ${esc(b.market || '')} · ${RESULT_LABEL[b.result] || ''} · some em ${days} dia(s)</div></div>
-      <div class="acts"><button type="button" class="btn-sm" data-restore="${esc(b.id)}">Restaurar</button><button type="button" class="btn-sm btn-danger" data-purge="${esc(b.id)}">Apagar de vez</button></div></div>`;
-  }).join('') + `<div class="form-actions" style="margin-top:10px;"><button type="button" class="btn-danger btn-sm" id="trash-empty">Esvaziar lixeira</button></div>` : '';
-  $$('[data-restore]').forEach(b => b.addEventListener('click', async () => { const x = bets.find(y => y.id === b.dataset.restore); if(!x) return; delete x.deletedAt; saveBets(); await saveBetCloud(x); showToast('Ficha restaurada', '', 'ok'); render(); }));
-  $$('[data-purge]').forEach(b => b.addEventListener('click', () => { if(window.confirm('Apagar esta ficha para sempre? Não dá para desfazer.')){ purgeBet(b.dataset.purge); render(); } }));
-  const em = $('trash-empty');
-  if(em) em.addEventListener('click', () => { if(window.confirm(`Apagar para sempre as ${T.length} ficha(s) da lixeira? Não dá para desfazer.`)){ T.forEach(b => purgeBet(b.id, true)); saveBets(); render(); } });
+  $('wipe-meta').textContent = W.length ? `Apaga para sempre as ${W.length} ficha(s) ${isAll() ? 'de todas as bancas' : 'da banca ' + bankById(settings.banks.active).name}. Antes baixa um backup completo (só por ele dá para recuperar).` : 'Nenhuma ficha para excluir nesta banca.';
 }
-$('trash-toggle').addEventListener('click', () => { const l = $('trash-list'), h = l.style.display === 'none'; l.style.display = h ? 'block' : 'none'; $('trash-toggle').textContent = h ? 'Fechar' : 'Abrir'; });
-$('wipe-btn').addEventListener('click', async () => {
+$('wipe-btn').addEventListener('click', () => {
   const W = scope();
   if(!W.length){ showToast('Nada para excluir', 'Esta banca não tem fichas.', 'err'); return; }
   const where = isAll() ? 'de todas as bancas' : `da banca "${bankById(settings.banks.active).name}"`;
-  const ans = window.prompt(`Isso vai mover para a lixeira as ${W.length} ficha(s) ${where}.\n\nAntes, um backup completo será baixado. Na lixeira dá para restaurar por ${TRASH_DAYS} dias.\n\nPara confirmar, digite EXCLUIR:`);
+  const ans = window.prompt(`Isso vai apagar para sempre as ${W.length} ficha(s) ${where}. Não dá para desfazer.\n\nAntes, um backup completo será baixado (só por ele dá para recuperar, em Restaurar).\n\nPara confirmar, digite EXCLUIR:`);
   if(ans === null) return;
   if(ans.trim().toUpperCase() !== 'EXCLUIR'){ showToast('Nada foi excluído', 'Para confirmar é preciso digitar EXCLUIR.', 'err'); return; }
   exportBackup();
-  await trashMany(W);
-  showToast('Histórico na lixeira', `${W.length} ficha(s) movida(s). O backup foi baixado; dá para restaurar pela lixeira por ${TRASH_DAYS} dias.`, 'ok');
+  deleteBets(W.map(b => b.id));
+  render();
+  showToast('Histórico excluído', `${W.length} ficha(s) apagada(s) para sempre. O backup foi baixado.`, 'ok');
 });
-function purgeBet(id, silent){
-  bets = bets.filter(b => b.id !== id);
-  if(!silent) saveBets();
-  else saveBets();
-  const c = window.cloudBets;
-  if(c?.user && c.remove) c.remove(id).catch(e => { console.warn(e); showToast('Exclusão não confirmada na nuvem', 'A ficha pode reaparecer ao sincronizar de novo.', 'err'); });
-}
 
 // ---- backup ----
 function markBackup(){ try{ localStorage.setItem(BACKUP_KEY, String(Date.now())); }catch(e){} }
@@ -3305,10 +3345,15 @@ $('restore-file').addEventListener('change', async (e) => {
   let data;
   try{ data = JSON.parse(await f.text()); }catch(err){ showToast('Arquivo inválido', 'Não é um backup deste app.', 'err'); return; }
   if(!data || !Array.isArray(data.bets)){ showToast('Arquivo inválido', 'Não é um backup deste app.', 'err'); return; }
-  if(!window.confirm(`Restaurar ${data.bets.length} ficha(s) do backup de ${data.exportedAt ? new Date(data.exportedAt).toLocaleString('pt-BR') : 'data desconhecida'}?\n\nFichas que já existem só são trocadas se a do backup for mais nova. As configurações (bancas, limites, casas) serão substituídas pelas do backup.`)) return;
+  // Backup antigo pode trazer fichas da lixeira (antes de 5/dez/2026): essas não voltam.
+  const fromBk = data.bets.filter(b => b && b.id && !isTrashed(b));
+  if(!window.confirm(`Restaurar ${fromBk.length} ficha(s) do backup de ${data.exportedAt ? new Date(data.exportedAt).toLocaleString('pt-BR') : 'data desconhecida'}?\n\nFichas que já existem só são trocadas se a do backup for mais nova. As configurações (bancas, limites, casas) serão substituídas pelas do backup.`)) return;
   const byId = new Map(bets.map(b => [b.id, b]));
   const changed = [];
-  data.bets.forEach(b => { if(!b || !b.id) return; const cur = byId.get(b.id); if(!cur || (b.updatedAt||0) > (cur.updatedAt||0)){ byId.set(b.id, b); changed.push(b); } });
+  fromBk.forEach(b => { const cur = byId.get(b.id); if(!cur || (b.updatedAt||0) > (cur.updatedAt||0)){ byId.set(b.id, b); changed.push(b); } });
+  // Hora de agora: os outros aparelhos (que só pedem o que mudou) recebem as fichas restauradas, mesmo as excluídas antes.
+  const now = Date.now();
+  changed.forEach(b => { b.updatedAt = now; });
   bets = Array.from(byId.values());
   saveBets();
   if(data.settings){ settings = normalizeSettings(data.settings); Object.keys(DEFAULTS).forEach(k => persistSetting(k)); }

@@ -11,7 +11,7 @@
 //     timestamp: 1795356391.66 (segundos), is_bet_builder,
 //     selections: [{ market_name: "FC Augsburg total", outcome_name: "over 1.5", k, status, live, virtual,
 //                    desc: { type: "match", competitors: [{name}, {name}], sport: {name: "Soccer"}, tournament: {name} } }] }
-// Saldo não vem nessa lista. Cassino nunca vem nela; turfe e galgos são contados e ignorados.
+// Saldo não vem nessa lista. Cassino nunca vem nela; turfe e galgos não viram ficha (semFicha: só a conferência do saldo usa).
 import { sportLabel } from './cloudbet.mjs';
 import { msDe } from './comum.mjs';
 
@@ -87,13 +87,15 @@ export function converter(a, moedaPadrao = 'USD') {
   const placedAt = Math.round(num(a.timestamp) * 1000);
   if (!id || !(placedAt > 0)) return { ignorar: 'sem data' };
   const pernas = (Array.isArray(a.selections) ? a.selections : []).map(perna);
-  if (pernas.some((l) => TURFE.test(l.sportRaw))) return { ignorar: 'turfe' };
+  const turfe = pernas.some((l) => TURFE.test(l.sportRaw));
   const stake = num(a.sum);
   const prod = pernas.reduce((p, l) => p * (l.odd > 0 ? l.odd : 1), 1);
   const odd = num(a.k) > 1 ? num(a.k) : pernas.length ? prod : 0;
   const r = resultado({ status: a.status, stake, payout: num(a.result_sum), odd });
   if (r.recusada) return { ignorar: 'recusadas' };
   if (r.desconhecido) return { ignorar: 'status desconhecido' };
+  // Turfe não vira ficha: só o valor vai para a conferência do saldo.
+  if (turfe) return { extId: 'turfe-' + id, placedAt, odd, currency: moeda(a.currency, moedaPadrao), stake, payout: r.payout, status: r.status, semFicha: 'turfe' };
 
   const [acertos, total] = txt(a.type).split('/').map(Number);
   const sistema = total > 1 && acertos !== total; // "2/3": sistema, o app não tem esse tipo
@@ -147,9 +149,9 @@ export function lerApostasDuel(respostas) {
       if (chave) vistos.add(chave);
       const b = converter(a, padrao);
       if (b.ignorar) contar(b.ignorar);
-      else porId.set(b.extId, b);
+      else { if (b.semFicha) contar(b.semFicha); porId.set(b.extId, b); }
     }
   }
   const bets = [...porId.values()];
-  return { bets, lidas: bets.length + Object.values(ignoradas).reduce((s, v) => s + v, 0), total, ignoradas, saldos: [], abertas };
+  return { bets, lidas: bets.filter((b) => !b.semFicha).length + Object.values(ignoradas).reduce((s, v) => s + v, 0), total, ignoradas, saldos: [], abertas };
 }

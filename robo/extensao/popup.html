@@ -9,13 +9,13 @@
   <h1>Gestão de Apostas · Leitor de apostas</h1>
   <p class="dica">Só lê quando você pede: quando você abre Minhas apostas de uma casa, ou no botão abaixo. Não aposta, não saca, não muda nada na casa.</p>
   <p class="dica">A primeira leitura de cada casa é só uma simulação, que você confere e grava. Depois, cada leitura grava sozinha no app: o que ficar em dúvida leva o selo "conferir", e nada é apagado nem juntado.</p>
+  <p class="dica">No botão, ela também lê os depósitos e saques de cada casa (e da Cloudbet) e registra em Banca e dados → Saldo por casa, sem perguntar. Cassino e turfe não viram ficha: só ajudam a conferir o saldo.</p>
   <section class="auto">
     <button id="tudo" class="principal">Ler todas as casas agora</button>
     <p id="leitura-info" class="dica"></p>
     <p id="aviso" class="erro" hidden></p>
   </section>
   <div id="casas"></div>
-  <div id="aprendendo"></div>
   <p id="programa" class="diag"></p>
 
   <template id="modelo">
@@ -42,13 +42,6 @@
         <button class="gravar principal">Está certo: gravar no app</button>
         <button class="descartar">Descartar</button>
       </div>
-    </section>
-  </template>
-  <template id="modelo-aprender">
-    <section class="casa">
-      <h2 class="titulo"></h2>
-      <p class="dica como"></p>
-      <p class="quando"></p>
     </section>
   </template>
   <script src="popup.js"></script>

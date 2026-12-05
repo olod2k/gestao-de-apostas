@@ -8,9 +8,9 @@
 //   activeSportBets               em aberto, esportes (página /my-bets/sports)
 //   activeSwishBetList            em aberto, apostas de jogador (Swish)
 //   activeSportsbookXMultiBetList em aberto, múltipla cruzada (esporte + jogador)
-//   activeRacingBets              em aberto, turfe (não entra: só conta)
+//   activeRacingBets              em aberto, turfe (não vira ficha: só a conferência do saldo usa)
 //   balances                      saldo, se a página trouxer
-// Cassino nunca vem nessas listas. Turfe é contado e ignorado.
+// Cassino nunca vem nessas listas (vem em Minhas apostas → Cassino, lido pela extensão como transação). Turfe não vira ficha.
 
 import { msDe } from './comum.mjs';
 
@@ -119,10 +119,23 @@ export function resultado({ status, amount, payout, odd, retiradas = [], voidRea
   return { desconhecido: true };
 }
 
+// Turfe (RacingBet) não vira ficha: só a stake, o retorno e o resultado, para a conferência do saldo (semFicha).
+function turfe(bet, iid) {
+  const id = txt(iid || (bet.bet && bet.bet.iid) || bet.id).replace(/[:/]/g, '-');
+  const placedAt = Date.parse(bet.createdAt);
+  const amount = num(bet.amount);
+  if (!id || !Number.isFinite(placedAt) || !(amount > 0)) return { ignorar: 'turfe' };
+  const odd = num(bet.potentialMultiplier) || num(bet.payoutMultiplier);
+  const r = resultado({ status: bet.status, amount, payout: num(bet.payout), odd, retiradas: Array.isArray(bet.cashouts) ? bet.cashouts : [], voidReason: bet.voidReason });
+  if (r.recusada) return { ignorar: 'recusadas' };
+  if (r.desconhecido) return { ignorar: 'turfe' };
+  return { extId: 'turfe-' + id, placedAt, odd, currency: txt(bet.currency).toUpperCase() || 'BRL', stake: amount, payout: r.payout, status: r.status, semFicha: 'turfe' };
+}
+
 // Uma aposta da Stake → aposta do contrato comum (ou { ignorar: motivo }).
 export function converter(tipo, bet, iid) {
   if (!bet || typeof bet !== 'object') return { ignorar: 'outras' };
-  if (tipo === 'RacingBet') return { ignorar: 'turfe' };
+  if (tipo === 'RacingBet') return turfe(bet, iid);
   const id = txt(iid || (bet.bet && bet.bet.iid) || bet.id).replace(/[:/]/g, '-');
   const placedAt = Date.parse(bet.createdAt);
   if (!id || !Number.isFinite(placedAt)) return { ignorar: 'sem data' };
@@ -187,7 +200,7 @@ export function lerApostasStake(respostas) {
     if (lista === 'sportBetList') encerradas++;
     const b = converter(tipo, bet, iid);
     if (b.ignorar) contar(b.ignorar);
-    else porId.set(b.extId, b);
+    else { if (b.semFicha) contar(b.semFicha); porId.set(b.extId, b); }
   };
   for (const r of Array.isArray(respostas) ? respostas : []) {
     if (!r || typeof r !== 'object') continue;
@@ -206,5 +219,5 @@ export function lerApostasStake(respostas) {
     }
   }
   const bets = [...porId.values()];
-  return { bets, lidas: bets.length + Object.values(ignoradas).reduce((s, v) => s + v, 0), encerradas, ignoradas, saldos, abertas };
+  return { bets, lidas: bets.filter((b) => !b.semFicha).length + Object.values(ignoradas).reduce((s, v) => s + v, 0), encerradas, ignoradas, saldos, abertas };
 }

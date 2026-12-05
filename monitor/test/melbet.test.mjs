@@ -9,7 +9,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { lerApostasMelbet, converter, resultado, esporteMelbet } from '../melbet-leitor.mjs';
-import { atender, avisarSemLogin, aprender, VERSAO } from '../stake.mjs';
+import { atender, avisarSemLogin, VERSAO } from '../stake.mjs';
 import { localDate } from '../comum.mjs';
 
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -206,22 +206,5 @@ test('login caído: aviso no Telegram no máximo uma vez por dia e casa; falha d
   assert.deepEqual(await atender({ tipo: 'semLogin', casa: 'stake' }, { MONITOR_PASTA: base }, deps(dia1)), { ok: true, enviado: true });
   assert.equal((await atender({ tipo: 'semLogin', casa: 'constructor' }, { MONITOR_PASTA: base }, deps(dia1))).ok, false);
   assert.deepEqual(await atender({ tipo: 'ping' }), { ok: true, versao: VERSAO });
-  assert.equal(VERSAO, 6);
-});
-
-test('aprendizado (Marathonbet): guarda só no PC, num arquivo por casa que não passa de 8 MB', () => {
-  const base = pasta();
-  const r = aprender({ casa: 'marathonbet', pagina: '/su/quadro (quadro)', respostas: [{ url: 'https://x/bets', corpo: { a: 1 } }], html: '<div>Minhas apostas</div>' }, { MONITOR_PASTA: base });
-  assert.deepEqual(r, { ok: true, guardadas: 1 });
-  const j = JSON.parse(fs.readFileSync(path.join(base, 'aprender-marathonbet.json'), 'utf8'));
-  assert.equal(j.casa, 'marathonbet');
-  assert.deepEqual(j.entradas[0].respostas, [{ url: 'https://x/bets', corpo: { a: 1 } }]);
-  assert.match(fs.readFileSync(path.join(base, 'stake.log'), 'utf8'), /Marathonbet \(aprendizado\): página guardada no PC \(1 no arquivo\)/);
-  for (let i = 0; i < 6; i++) aprender({ casa: 'marathonbet', pagina: '/en/myaccount', respostas: [], html: 'x'.repeat(1500000) }, { MONITOR_PASTA: base });
-  const m = JSON.parse(fs.readFileSync(path.join(base, 'aprender-marathonbet.json'), 'utf8'));
-  assert.equal(m.entradas.length, 5, 'as mais antigas saem');
-  assert.ok(fs.statSync(path.join(base, 'aprender-marathonbet.json')).size <= 8 * 1024 * 1024);
-  assert.deepEqual(aprender({ casa: 'mystake' }, { MONITOR_PASTA: base }), { ok: false, erro: 'Casa desconhecida.' }, 'a MyStake já tem leitor');
-  assert.deepEqual(aprender({ casa: '__proto__' }, { MONITOR_PASTA: base }), { ok: false, erro: 'Casa desconhecida.' });
-  assert.deepEqual(aprender({ casa: 'stake' }, { MONITOR_PASTA: base }), { ok: false, erro: 'Casa desconhecida.' });
+  assert.equal(VERSAO, 7);
 });

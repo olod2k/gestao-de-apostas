@@ -11,6 +11,7 @@ const COMO = {
   betrebels: 'My Bets na betrebels.com/sports (Settled e Open, últimos dias). Para apostas mais antigas, abra só a Betrebels e mude a data na própria lista; para o mercado entrar na ficha, abra a aposta na lista.',
   mystake: 'My Bets de esportes na mystake.com (todas as apostas que a lista mostra). Sem login, a extensão abre a janela de login da casa: é só entrar.',
   onewin: 'Bet history na 1win.com (filtro "All", o que a página mostra). Para apostas mais antigas, abra só a 1win e role a lista até o fim.',
+  cloudbet: 'Só depósitos e saques (página Transactions da cloudbet.com): as apostas da Cloudbet vêm pela API, no coletor do PC.',
 };
 const DICA_MAIS = {
   stake: 'Se quiser incluir mais apostas antigas antes de gravar, use "Ler apostas mais antigas"; elas entram nesta mesma simulação.',
@@ -20,7 +21,6 @@ const DICA_MAIS = {
   mystake: 'Se quiser incluir mais apostas antigas antes de gravar, mude as datas na lista da MyStake; elas entram nesta mesma simulação.',
   onewin: 'Se quiser incluir mais apostas antigas antes de gravar, role a lista da 1win até o fim; elas entram nesta mesma simulação.',
 };
-const APRENDER = 'Ainda sem leitor. Entre na casa neste Chrome e abra Minhas apostas (e a lista de apostas) uma vez: a extensão guarda o formato da página só no seu PC, para o leitor dela ser feito.';
 
 // Como a leitura começou (fundo.js).
 const COMO_LEU = { botao: ' (botão "Ler todas")', uma: '', pagina: ' (quando você abriu a página)' };
@@ -33,11 +33,25 @@ function nomePagina(casa, p) {
   if (casa === 'duel') return /todas/.test(p || '') ? 'todas as apostas' : 'em aberto';
   if (casa === 'weiss' || casa === 'betrebels') return /processadas/.test(p || '') ? 'em aberto e liquidadas' : 'em aberto';
   if (casa === 'mystake' || casa === 'onewin') return 'histórico';
+  if (casa === 'cloudbet') return 'transações';
   const m = /[?&]page=(\d+)/.exec(p || '');
   if (/\/settled/.test(p || '')) return 'encerradas' + (m ? `, página ${Number(m[1]) + 1}` : '');
   return 'em aberto';
 }
-function resumo(r) {
+// Depósitos e saques lidos da casa (transacoes.mjs no PC).
+function resumoTx(t) {
+  if (!t) return '';
+  const partes = [];
+  if (t.novas) partes.push(plural(t.novas, 'depósito/saque registrado em Saldo por casa', 'depósitos/saques registrados em Saldo por casa'));
+  if (t.ligadas) partes.push(plural(t.ligadas, 'depósito/saque ligado a lançamento seu', 'depósitos/saques ligados a lançamentos seus'));
+  if (t.previstas) partes.push(plural(t.previstas, 'depósito/saque lido (registrado ao gravar)', 'depósitos/saques lidos (registrados ao gravar)'));
+  if (t.adiadas) partes.push(`${t.adiadas} depósito/saque sem cotação agora (entra na próxima leitura)`);
+  if (!partes.length) partes.push(t.lidas ? 'depósitos e saques já estavam no app' : 'nenhum depósito ou saque na página');
+  if (t.cassino) partes.push(plural(t.cassino, 'movimento do cassino (só para conferir o saldo)', 'movimentos do cassino (só para conferir o saldo)'));
+  return partes.join(' · ');
+}
+function resumo(r, casa) {
+  if (casa === 'cloudbet') return resumoTx(r.transacoes) || 'nada mudou no app';
   const partes = [plural(r.lidas || 0, 'aposta lida', 'apostas lidas')];
   if (r.novas) partes.push(plural(r.novas, 'nova', 'novas'));
   if (r.casadas) partes.push(plural(r.casadas, 'ligada a ficha que você já tinha', 'ligadas a fichas que você já tinha'));
@@ -48,6 +62,7 @@ function resumo(r) {
   if (ign.length) partes.push('ignoradas: ' + ign.join(', '));
   if (!r.novas && !r.casadas && !r.atualizadas) partes.push('nada mudou no app');
   if (r.saldo) partes.push('saldo lido');
+  if (r.transacoes) partes.push(resumoTx(r.transacoes));
   return partes.join(' · ');
 }
 function diagTexto(d) {
@@ -73,7 +88,7 @@ function mostrar(casa, el, { nome, ultimo, pendentes }) {
   q('diag').hidden = !r.diag || !!r.semLogin;
   q('diag').textContent = diagTexto(r.diag);
   // Depois da primeira leitura, cada leitura já foi gravada sozinha no app.
-  q('resumo').textContent = r.ok ? (r.ensaio ? 'Simulação pronta (veja abaixo).' : 'Gravado no app: ' + resumo(r)) : '';
+  q('resumo').textContent = r.ok ? (r.ensaio ? 'Simulação pronta (veja abaixo).' : 'Gravado no app: ' + resumo(r, casa)) : '';
   const mais = casa === 'stake' && r.ok && (r.maisAntigas || (r.ensaio && pendentes));
   q('mais').hidden = !mais;
   if (casa === 'duel' && r.ok && r.maisAntigas) q('resumo').textContent += ' · Há apostas mais antigas: role a lista da Duel até o fim para lê-las.';
@@ -105,24 +120,6 @@ function mostrar(casa, el, { nome, ultimo, pendentes }) {
       }
       ul.appendChild(li);
     }
-  }
-}
-
-function mostrarAprendendo(estado) {
-  const lugar = $('aprendendo');
-  for (const [casa, a] of Object.entries(estado.aprendendo || {})) {
-    let el = lugar.querySelector(`[data-casa="${casa}"]`);
-    if (!el) {
-      el = $('modelo-aprender').content.firstElementChild.cloneNode(true);
-      el.dataset.casa = casa;
-      lugar.appendChild(el);
-    }
-    el.querySelector('.titulo').textContent = `${a.nome} (aprendendo)`;
-    el.querySelector('.como').textContent = APRENDER;
-    const u = a.ultimo;
-    el.querySelector('.quando').textContent = !u ? '' : u.r && u.r.ok
-      ? `Guardado no PC em ${quando(u.em)} (${plural(u.r.guardadas || 0, 'página guardada', 'páginas guardadas')} até agora). Pode me avisar que já abriu.`
-      : `Não consegui guardar no PC: ${(u.r && u.r.erro) || 'sem resposta do programa do PC'}`;
   }
 }
 
@@ -181,7 +178,6 @@ async function atualizar() {
     }
     mostrar(casa, el, estado.casas[casa]);
   }
-  mostrarAprendendo(estado);
 }
 
 $('tudo').addEventListener('click', async () => {
@@ -195,6 +191,6 @@ $('tudo').addEventListener('click', async () => {
 atualizar();
 pedir('programa').then((r) => {
   // A versão 6 do programa é a que lê a 1win; a 5 lê até a MyStake.
-  if (r && r.ok && !(Number(r.versao) >= 6)) $('programa').textContent = 'Programa do PC desatualizado: rode o instalador (instalar-stake.ps1) de novo para ler as casas novas.';
+  if (r && r.ok && !(Number(r.versao) >= 7)) $('programa').textContent = 'Programa do PC desatualizado: rode o instalador (instalar-stake.ps1) de novo para ler as casas novas.';
   else $('programa').textContent = r && r.ok ? 'Programa do PC: funcionando.' : 'Programa do PC: ' + ((r && r.erro) || 'não respondeu.');
 });

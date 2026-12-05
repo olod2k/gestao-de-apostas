@@ -1,5 +1,5 @@
 // Coletor da Cloudbet (fase 2 do docs/monitor.md). Roda a cada 30 min no PC do Lucas (plano B, robo/) ou no GitHub Actions.
-// Só LÊ, pela API oficial (chave de Trading): histórico de apostas e saldo. Nunca chama o endpoint de apostar.
+// Só LÊ, pela API oficial (chave de Trading): histórico de apostas (simples e múltiplas) e saldo. Nunca chama o endpoint de apostar.
 // Os logs do Actions são públicos: este script só imprime contagens, nunca valores, eventos, saldos ou IDs.
 //
 // Variáveis de ambiente:
@@ -185,33 +185,60 @@ export function eventInfo(j) {
     startAt ? { startAt } : {});
 }
 
-// Aposta da Cloudbet (API v4) → contrato comum (comum.mjs). "info" é o jogo (eventInfo), que pode faltar.
-// Devolve { skip } quando não vira ficha.
+// Seleções da aposta: a simples traz "selection"; múltipla, criar aposta (SAME_GAME_PARLAY) e cashout trazem "selections".
+export const selecoesDe = (b) => (b && b.selection ? [b.selection] : b && Array.isArray(b.selections) ? b.selections.filter(Boolean) : []);
+const TIPOS = new Set(['STRAIGHT', 'MULTIPLE', 'SAME_GAME_PARLAY', 'CASHOUT']);
+
+// Aposta da Cloudbet (API v4) → contrato comum (comum.mjs). "info" é o jogo (eventInfo): um só (simples) ou um Map
+// eventId → jogo (múltipla); pode faltar. Devolve { skip } quando não vira ficha.
+// Múltipla (jogos diferentes, pedido do Lucas em 5/dez/2026): ficha múltipla como no app ("Múltipla" no evento e
+// "seleção (jogo) + seleção (jogo)" no mercado), com legs para casar com a ficha que ele já tenha. Criar aposta (várias
+// seleções no mesmo jogo): simples com as seleções unidas por " + ".
 export function mapBet(b, info = null) {
   if (b.state === 'REJECTED') return { skip: 'recusadas' };
   if (b.state === 'PENDING_ACCEPTANCE') return { skip: 'aguardando aceite' };
   if (/^PLAY_/i.test(b.currency || '')) return { skip: 'dinheiro de teste' };
-  const cashoutType = b.betType === 'CASHOUT';
-  if (b.betType && b.betType !== 'STRAIGHT' && !cashoutType) return { skip: 'múltiplas' };
+  const tipo = b.betType || 'STRAIGHT';
+  if (!TIPOS.has(tipo)) return { skip: 'tipo desconhecido' };
+  const cashoutType = tipo === 'CASHOUT';
   const status = b.state === 'CANCELLED' ? 'void' : cashoutType ? 'cashout' : RESULT[b.result];
   if (!status) return { skip: 'status desconhecido', statusName: `${b.state}/${b.result}` };
-  const sel = b.selection || (Array.isArray(b.selections) && b.selections.length === 1 ? b.selections[0] : null);
+  const sels = selecoesDe(b);
   const placedAt = Date.parse(b.createTime);
-  const odd = Number(b.price || (sel && sel.price)), stake = Number(b.stake) || 0;
-  if (!b.betId || !sel || !Number.isFinite(placedAt) || !(odd >= 1) || (!cashoutType && !(stake > 0))) return { skip: 'incompletas' };
+  const odd = Number(b.price || (sels.length === 1 && sels[0].price)), stake = Number(b.stake) || 0;
+  // Cashout separado (só atualiza a ficha que já existe) pode vir sem odd: a da ficha continua.
+  if (!b.betId || !sels.length || !Number.isFinite(placedAt) || (!cashoutType && (!(odd >= 1) || !(stake > 0)))) return { skip: 'incompletas' };
   // winLoss é o lucro líquido (green: stake×(odd−1); red: −stake; devolvida: 0). O contrato quer o retorno bruto.
   const payout = cashoutType ? Number(b.cashoutAmount) || 0 : 'winLoss' in b ? Number((stake + Number(b.winLoss)).toFixed(8)) : 0;
-  const ev = info ? { team1: info.team1, team2: info.team2 } : {};
-  // Nome da casa (em inglês) quando vier pronto ou com o molde completado; senão, o rótulo montado pelo marketUrl.
-  const nomeMercado = nomeDaSelecao(sel.marketName, ev, sel.marketUrl), selecao = nomeDaSelecao(sel.outcomeName, ev, sel.marketUrl);
-  const market = nomeMercado && selecao ? `${nomeMercado}: ${selecao}` : marketLabel(sel.marketUrl, ev);
-  return {
-    extId: String(b.betId), placedAt, event: info ? info.event : '', competition: info ? info.competition : '',
-    market, sport: sportLabel((info && info.sport) || String(sel.marketUrl || '').split('.')[0]),
-    odd, currency: String(b.currency || '').toUpperCase(), stake, payout, status, eventAt: (info && info.startAt) || undefined,
+  const infoDe = (sel) => (info instanceof Map ? info.get(String(sel.eventId)) || null : info);
+  const pernas = sels.map((sel) => {
+    const inf = infoDe(sel);
+    const ev = inf ? { team1: inf.team1, team2: inf.team2 } : {};
+    // Nome da casa (em inglês) quando vier pronto ou com o molde completado; senão, o rótulo montado pelo marketUrl.
+    const nomeMercado = nomeDaSelecao(sel.marketName, ev, sel.marketUrl), selecao = nomeDaSelecao(sel.outcomeName, ev, sel.marketUrl);
+    return { inf, event: inf ? inf.event : '', market: nomeMercado && selecao ? `${nomeMercado}: ${selecao}` : marketLabel(sel.marketUrl, ev),
+      sport: sportLabel((inf && inf.sport) || String(sel.marketUrl || '').split('.')[0]), competition: inf ? inf.competition : '', jogo: String(sel.eventId || '') };
+  });
+  const comum = (k) => { const v = new Set(pernas.map((l) => l[k]).filter(Boolean)); return v.size === 1 ? [...v][0] : ''; };
+  const inicios = pernas.map((l) => l.inf && l.inf.startAt).filter((t) => t > 0);
+  const out = {
+    extId: String(b.betId), placedAt, odd: odd >= 1 ? odd : 0, currency: String(b.currency || '').toUpperCase(), stake, payout, status,
+    sport: comum('sport'), competition: comum('competition'),
+    eventAt: inicios.length ? Math.max(...inicios) : undefined,
     // Sem o nome do jogo: entra com "conferir". Registro de cashout separado só atualiza ficha que já existe.
-    review: !info || undefined, onlyUpdate: cashoutType || undefined,
+    review: pernas.some((l) => !l.inf) || undefined, onlyUpdate: cashoutType || undefined,
   };
+  if (pernas.length > 1 && new Set(pernas.map((l) => l.jogo)).size > 1) {
+    out.kind = 'multipla';
+    out.event = 'Múltipla';
+    out.market = pernas.map((l) => (l.event ? `${l.market} (${l.event})` : l.market)).join(' + ');
+    out.legs = pernas.map((l) => ({ event: l.event, market: l.market }));
+    if (inicios.length < pernas.length) out.eventAt = undefined; // falta a data de um dos jogos: fica a da aposta
+  } else {
+    out.event = pernas[0].event;
+    out.market = pernas.map((l) => l.market).join(' + ');
+  }
+  return out;
 }
 
 // Datas dos jogos de todas as apostas dos últimos 90 dias → { idDaFicha: 'AAAA-MM-DD' } (correção das fichas antigas,
@@ -343,21 +370,20 @@ async function collect(env, deps, { log, key, sa, uid, login, avisos }) {
     const id = String(r.betId || '');
     if (ids.has(id)) continue;
     ids.add(id);
-    // Nome do jogo só para aposta que o coletor ainda não conhece (uma consulta por jogo).
-    const sel = r.selection || (Array.isArray(r.selections) && r.selections[0]) || null;
-    let info = null;
-    if (!seen[id] && sel && sel.eventId && r.state !== 'REJECTED' && r.state !== 'PENDING_ACCEPTANCE' && !/^PLAY_/i.test(r.currency || '')) {
-      const eid = String(sel.eventId);
-      if (!events.has(eid)) {
+    // Nome do jogo só para aposta que o coletor ainda não conhece (uma consulta por jogo; na múltipla, por jogo dela).
+    if (!seen[id] && r.state !== 'REJECTED' && r.state !== 'PENDING_ACCEPTANCE' && !/^PLAY_/i.test(r.currency || '')) {
+      for (const sel of selecoesDe(r)) {
+        if (!sel.eventId) continue;
+        const eid = String(sel.eventId);
+        if (events.has(eid)) continue;
         let j = null;
         try { j = await client.event(eid, String(sel.marketUrl || '').split('/')[0]); } catch (e) {
           if (!(e instanceof CloudbetError) || e.status === 0 || e.status === 429 || e.status >= 500) throw e;
         }
         events.set(eid, eventInfo(j));
       }
-      info = events.get(eid);
     }
-    const m = mapBet(r, info);
+    const m = mapBet(r, events);
     if (!m.skip && m.onlyUpdate && !seen[m.extId]) m.skip = 'cashout sem a aposta original';
     if (m.skip) { skipped[m.skip] = (skipped[m.skip] || 0) + 1; if (m.skip === 'status desconhecido') unknown.add(String(m.statusName)); }
     else bets.push(m);
@@ -367,7 +393,12 @@ async function collect(env, deps, { log, key, sa, uid, login, avisos }) {
 
   const rate = deps.rate || makeRates(deps.fetch);
   // A API mostra todas as apostas em aberto (pendentes antigas pelo betIds): a lista das em aberto está completa.
-  const n = await runCollector({ key: stateKey, account, bets, balance, store, state, rate, source: 'api', now: deps.now, conciliar, abertasCompletas: true });
+  // Cassino da Cloudbet: a API não mostra; a extensão lê a página de transações do site na leitura que o Lucas pede e
+  // guarda em monitor/state (fora:cloudbet:<conta>, stake.mjs). Vale como "a casa mostrou o cassino" por 24 h.
+  const fora = state[`fora:${stateKey}`] || null;
+  const agora = deps.now || Date.now();
+  const n = await runCollector({ key: stateKey, account, bets, balance, store, state, rate, source: 'api', now: deps.now, conciliar, abertasCompletas: true,
+    movimentos: (fora && Array.isArray(fora.movs) && fora.movs) || [], cassinoVisivel: !!(fora && fora.cassino && agora - Number(fora.em) < 864e5) });
   // No PC: datas dos jogos das fichas da Cloudbet, para a correção das fichas antigas (corrigir-datas.mjs).
   if (env.MONITOR_PASTA || env.LOCALAPPDATA) {
     const { arquivoDatas, guardarDatasJogos } = await import('./datas.mjs');

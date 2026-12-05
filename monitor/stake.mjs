@@ -10,10 +10,12 @@
 // O Chrome abre este programa (stake-host.bat → node stake.mjs) a cada página lida, manda UMA mensagem e espera UMA
 // resposta:
 //   { tipo: 'ping' }                                                       → { ok, versao }
-//   { tipo: 'apostas', casa?, paginas: [{ pagina, respostas, saldo? }], confirmar? } → { ok, contagens..., ensaio?, plano? } ou { ok: false, erro }
+//   { tipo: 'apostas', casa?, paginas: [{ pagina, respostas, saldo?, extras? }], confirmar? } → { ok, contagens..., ensaio?, plano? } ou { ok: false, erro }
 //   { tipo: 'semLogin', casa }                                             → { ok, enviado } (aviso no Telegram, no máximo 1 por dia e casa)
-//   { tipo: 'aprender', casa, pagina, respostas, html }                     → { ok, guardadas } (Marathonbet: só arquivo local)
-// casa = 'stake' (padrão), 'duel', 'weiss', 'betrebels', 'melbet', 'mystake' ou 'onewin' (1win). saldo = { valor, moeda } lido no topo da página
+// casa = 'stake' (padrão), 'duel', 'weiss', 'betrebels', 'melbet', 'mystake', 'onewin' (1win) ou 'cloudbet' (só as transações
+// do site; as apostas da Cloudbet vêm pela API, cloudbet.mjs). extras = páginas de transações da casa, lidas antes das
+// apostas na leitura que o Lucas pediu (transacoes.mjs): depósitos e saques entram em Saldo por casa sem perguntar e o
+// cassino/"outros" vão para a conferência do saldo. saldo = { valor, moeda } lido no topo da página
 // (Duel, Weiss, Betrebels, MyStake; moeda vazia = a da conta). Só a PRIMEIRA leitura de cada casa é simulação (a conta ainda
 // não tem estado no monitor): nada é gravado, a resposta traz o "plano" e o Lucas confirma no botão da extensão, que manda
 // as mesmas páginas de novo com confirmar: true. Depois disso toda leitura grava sozinha, sem perguntar (pedido do Lucas,
@@ -38,12 +40,15 @@ import { lerApostasWeiss } from './weiss-leitor.mjs';
 import { lerApostasMelbet } from './melbet-leitor.mjs';
 import { lerApostasMyStake } from './mystake-leitor.mjs';
 import { lerApostasOneWin } from './onewin-leitor.mjs';
-import { makeTelegram, describeTelegram, esc } from './avisos.mjs';
+import { makeTelegram, describeTelegram, esc, blocoTransacoes } from './avisos.mjs';
 import { arquivoDatas, guardarDatasJogos } from './datas.mjs';
 import { acharConta, contaNova, soLeitura, linhasDoPlano } from './leitura.mjs';
 import { conciliar, textoConciliacao } from './conciliacao.mjs';
+import { lerMovimentos, registrarTransacoes, textoTransacoes } from './transacoes.mjs';
 
-export const VERSAO = 6; // 6 = 1win; 5 = MyStake; 4 = Melbet, aviso de login caído, saldo do topo da página, data do jogo e aprendizado
+// 7 = depósitos/saques e cassino lidos das casas, Cloudbet pelo site, sem o aprendizado da Marathonbet; 6 = 1win;
+// 5 = MyStake; 4 = Melbet, aviso de login caído, saldo do topo da página e data do jogo
+export const VERSAO = 7;
 export const HOST = 'br.gestaoapostas.stake';
 const MAX_MENSAGEM = 32 * 1024 * 1024;
 const POR_PAGINA = 20; // a Stake mostra 20 apostas encerradas por página
@@ -63,9 +68,6 @@ export const CASAS = {
   // 1win: histórico pelo servidor de esportes dela (top-parser.com) e saldo pelo próprio site; conta em reais.
   onewin: { nome: '1win', re: /1\s*win/i, ler: lerApostasOneWin, moeda: 'BRL', trava: 'onewin.trava', avisos: 'avisos-onewin.json' },
 };
-// Casas em aprendizado (sem leitor ainda): só guardam no PC o formato da página de apostas.
-export const APRENDER = { marathonbet: 'Marathonbet' };
-const MAX_APRENDER = 8 * 1024 * 1024;
 
 export const pastaBase = (env = process.env) => env.MONITOR_PASTA || path.join(env.LOCALAPPDATA || '.', 'GestaoApostas');
 
@@ -156,28 +158,78 @@ export function describe(e) {
   return descreverComum(e);
 }
 
+// Login do app (deps.store nos testes).
+async function abrirLoja(env, deps) {
+  if (deps.store) return { store: deps.store, segredos: env };
+  const segredos = Object.assign({}, env, (deps.segredos || segredosDoCofre)(env));
+  if (!segredos.FIREBASE_EMAIL || !segredos.FIREBASE_PASSWORD) throw new SemLoginError();
+  return { store: openRestStore(await signIn({ email: segredos.FIREBASE_EMAIL, password: segredos.FIREBASE_PASSWORD, fetchFn: deps.fetch })), segredos };
+}
+const extrasDe = (paginas) => paginas.flatMap((p) => (p && Array.isArray(p.extras) ? p.extras : []));
+
+// Depósitos/saques novos lidos da casa, para a mensagem do Telegram.
+async function avisarTransacoes({ avisos, conta, novas, log }) {
+  if (!avisos || !novas || !novas.length) return;
+  try { await avisos.sucesso(blocoTransacoes(conta, novas)); } catch (e) { log('Avisos não enviados: ' + describe(e) + '.'); }
+}
+
+// Cloudbet: as apostas e o saldo vêm pela API (coletor do PC, cloudbet.mjs); a extensão lê só a página de transações do
+// site (a API não tem depósitos nem saques). Registra os depósitos/saques e guarda o cassino em monitor/state
+// (fora:cloudbet:<conta>), que o coletor da API passa para a conferência do saldo.
+const FORA_DIAS = 30;
+async function receberCloudbet(msg, env, deps) {
+  const log = deps.log || (() => {});
+  const paginas = Array.isArray(msg.paginas) ? msg.paginas : [];
+  const movs = lerMovimentos('cloudbet', extrasDe(paginas));
+  const base = pastaBase(env);
+  fs.mkdirSync(base, { recursive: true });
+  const soltar = await travar(path.join(base, 'cloudbet-site.trava'), { esperarMs: deps.esperarMs ?? 60000 });
+  try {
+    const { store, segredos } = await abrirLoja(env, deps);
+    const account = acharConta(await store.monitorSettings(), /cloudbet/i, 'api');
+    if (!account) throw new SemContaError('Cloudbet');
+    const now = deps.now || Date.now();
+    const rate = deps.rate || makeRates(deps.fetch);
+    const tx = await registrarTransacoes({ transacoes: movs.transacoes, account, store, rate, source: 'extensao' });
+    // Cassino da Cloudbet (só os últimos 30 dias; o coletor soma cada um uma vez).
+    const k = `fora:cloudbet:${account.id}`;
+    const antes = movs.fora.length ? ((await store.state())[k] || {}) : {};
+    const lista = [...new Map([...(antes.movs || []), ...movs.fora].map((m) => [m.id, m])).values()].filter((m) => m.em > now - FORA_DIAS * 864e5);
+    store.saveState(k, { em: now, cassino: movs.cassino, movs: lista });
+    await store.commit();
+    const partes = [`${movs.transacoes.length} depósitos/saques na página`];
+    if (textoTransacoes(tx)) partes.push(textoTransacoes(tx));
+    if (movs.fora.length) partes.push(`${movs.fora.length} movimentos do cassino (só para a conferência do saldo)`);
+    log(`Cloudbet (site): ${partes.join(' · ')}.`);
+    const avisos = deps.avisos !== undefined ? deps.avisos
+      : openAvisos({ env: Object.assign({}, segredos, { MONITOR_AVISOS_ARQUIVO: path.join(base, 'avisos-cloudbet-site.json') }), conta: 'Leitor da Cloudbet', fetchFn: deps.telegramFetch, log });
+    await avisarTransacoes({ avisos, conta: account.name || account.house, novas: tx.novas, log });
+    return { ok: true, lidas: 0, novas: 0, casadas: 0, atualizadas: 0, conferir: 0, adiadas: 0, ignoradas: {}, transacoes: resumoTx(tx, movs) };
+  } finally {
+    soltar();
+  }
+}
+const resumoTx = (tx, movs) => ({ lidas: movs.transacoes.length, novas: tx ? tx.novas.length : 0, ligadas: tx ? tx.ligadas : 0, adiadas: tx ? tx.adiadas : 0,
+  previstas: tx ? tx.previstas : 0, cassino: movs.fora.length });
+
 // msg: { casa, pagina, respostas, confirmar } ou { casa, paginas: [{ pagina, respostas }], confirmar } (várias juntas).
 export async function receberApostas(msg, env = process.env, deps = {}) {
   const log = deps.log || (() => {});
   const casa = msg.casa || 'stake';
+  if (casa === 'cloudbet') return receberCloudbet(msg, env, deps);
   const c = CASAS[casa];
   if (!c || !Object.prototype.hasOwnProperty.call(CASAS, casa)) throw new CasaDesconhecidaError();
   const paginas = Array.isArray(msg.paginas) ? msg.paginas : [{ pagina: msg.pagina, respostas: msg.respostas }];
   const respostas = paginas.flatMap((p) => (p && Array.isArray(p.respostas) ? p.respostas : []));
   const leitura = c.ler(respostas);
+  const movs = lerMovimentos(casa, extrasDe(paginas));
   const encerradas = paginas.some((p) => /\/settled/.test(String((p && p.pagina) || '')));
 
   const base = pastaBase(env);
   fs.mkdirSync(base, { recursive: true });
   const soltar = await travar(path.join(base, c.trava), { esperarMs: deps.esperarMs ?? 60000 });
   try {
-    let store = deps.store;
-    let segredos = env;
-    if (!store) {
-      segredos = Object.assign({}, env, (deps.segredos || segredosDoCofre)(env));
-      if (!segredos.FIREBASE_EMAIL || !segredos.FIREBASE_PASSWORD) throw new SemLoginError();
-      store = openRestStore(await signIn({ email: segredos.FIREBASE_EMAIL, password: segredos.FIREBASE_PASSWORD, fetchFn: deps.fetch }));
-    }
+    let { store, segredos } = await abrirLoja(env, deps);
     const settings = await store.monitorSettings();
     let account = acharConta(settings, c.re, 'extensao');
     let criar = null;
@@ -194,7 +246,7 @@ export async function receberApostas(msg, env = process.env, deps = {}) {
     let maisAntigas = false;
     if (casa === 'stake') {
       // Página de encerradas cheia e só com apostas que o monitor ainda não conhecia: pode haver mais antigas.
-      const naPagina = leitura.bets.filter((b) => b.status !== 'pendente');
+      const naPagina = leitura.bets.filter((b) => b.status !== 'pendente' && !b.semFicha);
       maisAntigas = encerradas && leitura.encerradas >= POR_PAGINA && naPagina.length > 0 && naPagina.every((b) => !seen[b.extId]);
     } else if (casa === 'duel') {
       // Duel: a lista "All" diz quantas apostas a casa tem; se for mais do que chegou, rolar a lista traz as outras.
@@ -223,16 +275,24 @@ export async function receberApostas(msg, env = process.env, deps = {}) {
       if (cur === moeda || (dolar(cur) && dolar(moeda))) balance = { amount: Number(doTopo.valor), currency: cur };
     }
     const rate = deps.rate || makeRates(deps.fetch);
+    // Depósitos e saques lidos da casa: entram em Saldo por casa antes da conferência do saldo (que lê settings/houses).
+    let tx = null;
+    if (movs.transacoes.length) {
+      try { tx = await registrarTransacoes({ transacoes: movs.transacoes, account, store, rate, source: 'extensao', ensaio }); }
+      catch (e) { log('Depósitos/saques não registrados: ' + describe(e) + '.'); }
+    }
     // Conciliação de saldo (fase 6): entre esta leitura e a anterior da mesma conta. leitura.abertas = a página mostrou a
     // lista das apostas em aberto (Stake: "Minhas apostas" em aberto, não as encerradas; Duel: filtro All/Open). As outras
     // abrem numa lista que traz as apostas novas (Weiss/Betrebels: lembram a aba "Aberto", a última que a extensão clica;
     // Melbet: o período até hoje; MyStake e 1win: todas), então valem como completas.
     const n = await runCollector({ key, account, bets: leitura.bets, balance, store, state, rate,
-      source: 'extensao', duvida: 'mais-parecida', now: deps.now, conciliar, abertasCompletas: leitura.abertas ?? true });
+      source: 'extensao', duvida: 'mais-parecida', now: deps.now, conciliar, abertasCompletas: leitura.abertas ?? true,
+      movimentos: movs.fora, cassinoVisivel: movs.cassino });
 
     const resp = { ok: true, ensaio, primeira: !state[key], lidas: leitura.lidas, novas: n.novas, casadas: n.casadas, atualizadas: n.atualizadas,
       conferir: n.conferir, adiadas: n.adiadas, ignoradas: leitura.ignoradas, saldo: n.saldo, maisAntigas };
     if (n.semMercado) resp.semMercado = n.semMercado;
+    if (extrasDe(paginas).length) resp.transacoes = resumoTx(tx, movs);
     if (!ensaio && n.conciliacao && n.conciliacao.estado !== 'sem-saldo') resp.conciliacao = n.conciliacao.estado;
     if (n.mercados) resp.mercados = n.mercados;
     if (criar) resp.contaNova = { name: account.name, currency: account.currency, banca: criar.banca, criada: !ensaio };
@@ -241,6 +301,8 @@ export async function receberApostas(msg, env = process.env, deps = {}) {
     Object.entries(leitura.ignoradas).forEach(([k, v]) => partes.push(`${v} ignoradas (${k})`));
     if (criar) partes.push(ensaio ? 'conta nova (criada ao confirmar)' : 'conta criada em Contas monitoradas');
     if (n.mercados) partes.push(`${n.mercados} com o mercado completado`);
+    if (textoTransacoes(tx)) partes.push(textoTransacoes(tx));
+    if (movs.fora.length) partes.push(`${movs.fora.length} movimentos do cassino/outros (só para a conferência do saldo)`);
     if (!ensaio && textoConciliacao(n.conciliacao)) partes.push(textoConciliacao(n.conciliacao));
     log(`${ensaio ? 'SIMULAÇÃO (nada gravado). ' : ''}${c.nome}, ${paginas.length} ${paginas.length === 1 ? 'página' : 'páginas'}: ${partes.join(' · ')}.`);
     if (ensaio) { cache.salvar(); resp.plano = linhasDoPlano(plano, leitura.bets); return resp; }
@@ -253,7 +315,7 @@ export async function receberApostas(msg, env = process.env, deps = {}) {
     if (avisos) {
       try {
         const texto = await avisosDaColeta({ store, conta: account.name || account.house, account, lidas: leitura.lidas, rate,
-          n, primeira: !prev.full, state, now: deps.now || Date.now() });
+          n, primeira: !prev.full, state, now: deps.now || Date.now(), transacoes: tx && tx.novas });
         await avisos.sucesso(texto);
       } catch (e) {
         log('Avisos não enviados: ' + describe(e) + '.');
@@ -269,7 +331,7 @@ export async function receberApostas(msg, env = process.env, deps = {}) {
 // (arquivo login-avisos.json = { casa: 'AAAA-MM-DD' }).
 export async function avisarSemLogin(casa, env = process.env, deps = {}) {
   const log = deps.log || (() => {});
-  if (!Object.prototype.hasOwnProperty.call(CASAS, casa)) throw new CasaDesconhecidaError();
+  if (casa !== 'cloudbet' && !Object.prototype.hasOwnProperty.call(CASAS, casa)) throw new CasaDesconhecidaError();
   const base = pastaBase(env);
   fs.mkdirSync(base, { recursive: true });
   const arquivo = path.join(base, 'login-avisos.json');
@@ -279,7 +341,7 @@ export async function avisarSemLogin(casa, env = process.env, deps = {}) {
   if (feitos[casa] === hoje) return { ok: true, enviado: false };
   const segredos = deps.segredos === undefined && env.TELEGRAM_BOT_TOKEN ? env : Object.assign({}, env, (deps.segredos || segredosDoCofre)(env));
   if (!segredos.TELEGRAM_BOT_TOKEN || !segredos.TELEGRAM_CHAT_ID) return { ok: true, enviado: false, semTelegram: true };
-  const nome = CASAS[casa].nome;
+  const nome = casa === 'cloudbet' ? 'Cloudbet' : CASAS[casa].nome;
   const tg = deps.telegram || makeTelegram({ token: segredos.TELEGRAM_BOT_TOKEN, chatId: segredos.TELEGRAM_CHAT_ID, fetchFn: deps.telegramFetch });
   try {
     // Betrebels e MyStake: a extensão abre a janela de login da própria casa (a da Betrebels já preenchida pelo Chrome).
@@ -299,34 +361,12 @@ export async function avisarSemLogin(casa, env = process.env, deps = {}) {
   return { ok: true, enviado: true };
 }
 
-// Casa em aprendizado: guarda o que a página recebeu num arquivo local (aprender-<casa>.json), para o leitor dela ser
-// escrito depois. Fica só no PC; os mais antigos saem quando o arquivo passa de 8 MB.
-export function aprender(msg, env = process.env) {
-  const casa = msg && msg.casa;
-  if (!Object.prototype.hasOwnProperty.call(APRENDER, casa)) return { ok: false, erro: 'Casa desconhecida.' };
-  const base = pastaBase(env);
-  fs.mkdirSync(base, { recursive: true });
-  const arquivo = path.join(base, `aprender-${casa}.json`);
-  let tudo = { casa, entradas: [] };
-  try { const j = JSON.parse(fs.readFileSync(arquivo, 'utf8')); if (j && Array.isArray(j.entradas)) tudo = j; } catch (e) { /* primeira vez */ }
-  tudo.entradas.push({ em: Date.now(), pagina: String(msg.pagina || '').slice(0, 300), respostas: Array.isArray(msg.respostas) ? msg.respostas.slice(0, 40) : [],
-    html: typeof msg.html === 'string' ? msg.html.slice(0, 1500000) : '' });
-  let texto = JSON.stringify(tudo);
-  while (texto.length > MAX_APRENDER && tudo.entradas.length > 1) { tudo.entradas.shift(); texto = JSON.stringify(tudo); }
-  fs.writeFileSync(arquivo, texto);
-  makeLog(path.join(base, 'stake.log'))(`${APRENDER[casa]} (aprendizado): página guardada no PC (${tudo.entradas.length} no arquivo).`);
-  return { ok: true, guardadas: tudo.entradas.length };
-}
-
 export async function atender(msg, env = process.env, deps = {}) {
   const log = deps.log || (() => {});
   if (!msg || typeof msg !== 'object') return { ok: false, erro: 'Mensagem inválida.' };
   if (msg.tipo === 'ping') return { ok: true, versao: VERSAO };
   if (msg.tipo === 'semLogin') {
     try { return await avisarSemLogin(msg.casa, env, deps); } catch (e) { log('Aviso de login não enviado: ' + describe(e) + '.'); return { ok: false, erro: describe(e) + '.' }; }
-  }
-  if (msg.tipo === 'aprender') {
-    try { return aprender(msg, env); } catch (e) { return { ok: false, erro: 'Não consegui guardar no PC.' }; }
   }
   if (msg.tipo !== 'apostas') return { ok: false, erro: 'Pedido desconhecido.' };
   try {

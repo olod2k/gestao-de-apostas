@@ -75,7 +75,7 @@ test('leitor: múltipla (data do último jogo), criar aposta no mesmo jogo, sist
   assert.equal(mesmo.market, 'Awayteam total cards: Under + Both teams to score: Yes');
   assert.equal(converter(bilhete({ ID: 4, IsSystem: true }, [item(), outro])).review, true, 'sistema: conferir');
   assert.equal(converter(bilhete({ ID: 5, IsBonus: true })).review, true, 'aposta de bônus: conferir');
-  assert.deepEqual(converter(bilhete({ ID: 6 }, [item({ Sport: { KeyName: 'HorseRacing', Name: 'Horse Racing' } })])), { ignorar: 'turfe' });
+  assert.deepEqual(converter(bilhete({ ID: 6 }, [item({ Sport: { KeyName: 'HorseRacing', Name: 'Horse Racing' } })])), { extId: 'turfe-6', placedAt: 1795356000000, odd: 2.1, currency: 'BRL', stake: 50, payout: 105, status: 'win', semFicha: 'turfe' });
   assert.deepEqual(converter({ ID: 7, ActionTime: T, Items: [] }), { ignorar: 'outras' });
   assert.deepEqual(converter({ ID: 8, Items: [item()] }), { ignorar: 'sem data' });
 
@@ -88,7 +88,8 @@ test('leitor: múltipla (data do último jogo), criar aposta no mesmo jogo, sist
     { url: HIST, corpo: JSON.stringify({ Error: 'x' }) },
     null,
   ]);
-  assert.deepEqual(r.bets.map((b) => [b.extId, b.status]), [['312881933', 'win']]);
+  assert.deepEqual(r.bets.map((b) => [b.extId, b.status]), [['312881933', 'win'], ['turfe-6', 'win']]); // turfe só para o saldo (semFicha)
+  assert.equal(r.bets.filter((b) => b.semFicha).length, 1);
   assert.deepEqual(r.ignoradas, { turfe: 1 });
   assert.equal(r.lidas, 2);
   assert.equal(r.maisPaginas, true);

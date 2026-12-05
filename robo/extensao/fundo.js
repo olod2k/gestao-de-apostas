@@ -9,14 +9,16 @@
 //   como um F5;
 // - no botão "Ler todas as casas agora": abre as casas uma de cada vez numa aba em segundo plano e fecha a aba no fim.
 // - no botão "Abrir só a ...": abre a casa numa aba visível (para a primeira importação: rolar a lista, mudar datas).
+// Nessas duas leituras pedidas pelo botão, antes das apostas a aba passa pelas páginas de transações da casa
+// (depósitos, saques, cassino; transacoes.js): o que elas mostram vai junto com a primeira página de apostas
+// ("extras"), e o programa do PC registra os depósitos/saques em Saldo por casa e usa o cassino só na conferência do
+// saldo (ajustes da fase 6, versão 2.5.0). Cloudbet: só as transações (as apostas vêm pela API, no coletor do PC).
 // Na primeira vez de cada casa nada é gravado (simulação); ele confirma no botão da extensão. Depois disso toda leitura
 // grava sozinha no app (o que fica em dúvida leva o selo "conferir"; nenhuma leitura apaga ou junta fichas).
 // Sem login numa leitura pedida por ele: "!" no ícone e aviso no Telegram (o programa do PC manda no máximo um por dia
 // e por casa).
-// A Marathonbet ainda está em "aprendizado": a extensão guarda no PC (arquivo local) as respostas da página de
-// apostas que o Lucas abrir, para o leitor delas ser escrito depois. Nada vai para o app.
 // A Melbet saiu na versão 2.4.3 (o Lucas não usa): ao atualizar, a extensão tira os leitores e a permissão do endereço
-// dela que tinham ficado.
+// dela que tinham ficado. O aprendizado da Marathonbet saiu na 2.5.0 (conta restrita a saques).
 'use strict';
 const HOST = 'br.gestaoapostas.stake';
 const MAX_PENDENTES = 10;
@@ -30,23 +32,29 @@ const PAGINA_INTERVALO_MIN = 2;
 const sessao = chrome.storage.session;
 const local = chrome.storage.local;
 
-// Casas lidas pela extensão. "abrir" = página que o botão abre.
+// Casas lidas pela extensão. "abrir" = página de apostas que o botão abre; "transacoes" = páginas de depósitos, saques e
+// cassino que a leitura pedida abre antes (marcador "ler-transacoes" no endereço: só o transacoes.js age nelas).
 const CASAS = {
   stake: {
     nome: 'Stake', origem: /^https:\/\/stake\.com\//, mensagem: 'stake-pagina',
     abrir: 'https://stake.com/pt/my-bets/sports', encerradas: 'https://stake.com/pt/my-bets/sports/settled',
+    transacoes: ['https://stake.com/pt/transactions/deposits/banking#ler-transacoes', 'https://stake.com/pt/transactions/withdrawals/banking#ler-transacoes',
+      'https://stake.com/pt/my-bets/casino#ler-transacoes'],
     semApostas: 'Não achei apostas nesta página. Você está logado na Stake neste Chrome? Se não estiver, entre uma vez na stake.com neste Chrome (ela lembra).',
     semLogin: 'Você não está logado na Stake neste Chrome. Entre uma vez na stake.com neste Chrome (ela lembra) e pronto.',
   },
   duel: {
     nome: 'Duel', origem: /^https:\/\/duel\.com\//, mensagem: 'duel-pagina',
     abrir: 'https://duel.com/sports?bt-path=%2Fbets#ler-apostas',
+    transacoes: ['https://duel.com/transactions/deposits#ler-transacoes', 'https://duel.com/transactions/withdrawals#ler-transacoes',
+      'https://duel.com/transactions/bets-casino#ler-transacoes', 'https://duel.com/transactions/other#ler-transacoes'],
     semApostas: 'Não achei a lista de apostas da Duel. Você está logado na Duel neste Chrome?',
     semLogin: 'Você não está logado na Duel neste Chrome. Entre uma vez na duel.com neste Chrome (ela lembra) e pronto.',
   },
   weiss: {
     nome: 'Weiss', origem: /^https:\/\/weiss\.bet\//, mensagem: 'weiss-pagina',
     abrir: 'https://weiss.bet/pt-br/sport/betHistory#ler-apostas',
+    transacoes: ['https://weiss.bet/pt-br/account/transactions?cashier=cashier-history#ler-transacoes'],
     semApostas: 'Não achei a lista de apostas da Weiss. Você está logado na Weiss neste Chrome?',
     semLogin: 'Você não está logado na Weiss neste Chrome. Entre uma vez na weiss.bet neste Chrome (pelo Google, como sempre; ela lembra) e pronto.',
   },
@@ -55,6 +63,7 @@ const CASAS = {
   betrebels: {
     nome: 'Betrebels', origem: /^https:\/\/(www\.)?betrebels\.com\//, mensagem: 'betrebels-pagina',
     abrir: 'https://www.betrebels.com/sports?page=betHistory#ler-apostas',
+    transacoes: ['https://www.betrebels.com/sports#ler-transacoes'],
     semApostas: 'Não achei a lista de apostas da Betrebels. Você está logado na Betrebels neste Chrome?',
     semLogin: 'Você não está logado na Betrebels neste Chrome. Entre uma vez na betrebels.com neste Chrome (ela lembra) e pronto.',
   },
@@ -62,6 +71,7 @@ const CASAS = {
   mystake: {
     nome: 'MyStake', origem: /^https:\/\/(www\.)?mystake\.com\//, mensagem: 'mystake-pagina',
     abrir: 'https://mystake.com/sportsbook/mybets#ler-apostas',
+    transacoes: ['https://mystake.com/user/transactions#ler-transacoes'],
     semApostas: 'Não achei a lista de apostas da MyStake. Você está logado na MyStake neste Chrome?',
     semLogin: 'Você não está logado na MyStake neste Chrome. Toque em "Abrir só a MyStake": a janela de login da casa abre, é só entrar.',
   },
@@ -70,15 +80,27 @@ const CASAS = {
     nome: '1win', origem: /^https:\/\/(www\.)?1win\.com\//, mensagem: 'onewin-pagina',
     // Marcador no ?, não no #: com "#ler-apostas" a 1win joga a página para /betting e o histórico não é pedido.
     abrir: 'https://1win.com/betting/bets-history?ler-apostas=1',
+    transacoes: ['https://1win.com/betting/bets-history?ler-transacoes=1'],
     semApostas: 'Não achei a lista de apostas da 1win. Você está logado na 1win neste Chrome?',
     semLogin: 'Você não está logado na 1win neste Chrome. Entre uma vez na 1win.com neste Chrome (ela lembra) e pronto.',
   },
+  // Cloudbet: as apostas e o saldo vêm pela API (coletor do PC); a API não tem depósitos nem saques, então a extensão lê
+  // só a página de transações do site.
+  cloudbet: {
+    nome: 'Cloudbet', origem: /^https:\/\/www\.cloudbet\.com\//, mensagem: '', soTransacoes: true,
+    abrir: 'https://www.cloudbet.com/en/account/history',
+    transacoes: ['https://www.cloudbet.com/en/account/history#ler-transacoes'],
+    semApostas: 'Não achei as transações da Cloudbet. Você está logado na cloudbet.com neste Chrome?',
+  },
 };
+// Páginas de uma casa na leitura pedida, na ordem: transações primeiro, depois as apostas (Stake: em aberto e encerradas).
+function passosDe(casa) {
+  const c = CASAS[casa];
+  const apostas = c.soTransacoes ? [] : casa === 'stake' ? [c.abrir, c.encerradas] : [c.abrir];
+  return [...(c.transacoes || []).map((url) => ({ url, tx: true })), ...apostas.map((url) => ({ url, tx: false }))];
+}
+const passoAtual = (leitura) => (leitura && leitura.atual ? passosDe(leitura.atual)[leitura.passo || 0] : null) || null;
 const TODAS = Object.keys(CASAS);
-// Casas em aprendizado: só guardam no PC o formato da página de apostas.
-const APRENDER = {
-  marathonbet: { nome: 'Marathonbet', origem: /^https:\/\/(www\.)?marathonbet\.com\// },
-};
 const chave = (nome, casa) => `${nome}:${casa}`;
 const SCRIPTS_MELBET = ['melbet-pagina', 'melbet']; // sobras da Melbet (até a 2.4.2), tiradas ao atualizar
 
@@ -140,6 +162,15 @@ async function paginaLida(casa, msg, tabId) {
   const { leitura } = await sessao.get('leitura');
   const naLeitura = !!(leitura && leitura.aba === tabId);
   if (naLeitura && leitura.atual !== casa) return; // sobra da página anterior na mesma aba
+  if (naLeitura && (passoAtual(leitura) || {}).tx) return; // página de transações: quem lê é o transacoes.js
+  // Primeira página de apostas da leitura pedida: leva junto o que as páginas de transações mostraram.
+  if (naLeitura && Array.isArray(leitura.extras) && leitura.extras.length && !msg.semLogin) {
+    pagina.extras = leitura.extras;
+    await emFila(async () => {
+      const { leitura: atual } = await sessao.get('leitura');
+      if (atual && atual.aba === tabId) { atual.extras = []; await sessao.set({ leitura: atual }); }
+    });
+  }
   const fluxo = ((await sessao.get('fluxos')).fluxos || {})[tabId];
   const pedida = naLeitura || !!fluxo;
   // Página aberta pelo Lucas sem apostas (ex.: fora da conta): não muda nada nem acende o "!".
@@ -231,16 +262,45 @@ const emFila = (fn) => (fila = fila.then(fn, fn));
 async function terminouPagina(tabId, casa, pagina, r) {
   const { leitura } = await sessao.get('leitura');
   if (!leitura || leitura.aba !== tabId || leitura.atual !== casa) return;
-  // Stake: depois das em aberto, a mesma aba vai para as encerradas.
-  if (casa === 'stake' && leitura.passo === 'ativas' && !/\/settled/.test(pagina.pagina) && r.ok !== false) {
-    leitura.passo = 'encerradas';
-    leitura.desde = Date.now();
-    await sessao.set({ leitura });
-    chrome.alarms.create('fim-casa', { delayInMinutes: LIMITE_CASA_MIN }); // mais uma página: o prazo recomeça
-    await chrome.tabs.update(tabId, { url: CASAS.stake.encerradas }).catch(() => {});
-    return;
-  }
+  // Stake: depois das em aberto, a mesma aba vai para as encerradas (se as em aberto deram certo).
+  if (r.ok !== false && !(casa === 'stake' && /\/settled/.test(pagina.pagina)) && await proximoPasso(leitura)) return;
   await seguir(leitura);
+}
+
+// Próxima página da mesma casa (true) ou nenhuma (false).
+async function proximoPasso(leitura) {
+  const passos = passosDe(leitura.atual);
+  if ((leitura.passo || 0) + 1 >= passos.length) return false;
+  leitura.passo = (leitura.passo || 0) + 1;
+  leitura.desde = Date.now();
+  await sessao.set({ leitura });
+  chrome.alarms.create('fim-casa', { delayInMinutes: LIMITE_CASA_MIN }); // mais uma página: o prazo recomeça
+  await chrome.tabs.update(leitura.aba, { url: passos[leitura.passo].url }).catch(() => {});
+  return true;
+}
+
+// Página de transações lida (transacoes.js) ou que passou do prazo: guarda o que veio e vai para a próxima página.
+// Cloudbet (só transações): no fim manda ao programa do PC.
+async function transacoesLidas(tabId, casa, msg) {
+  const { leitura } = await sessao.get('leitura');
+  if (!leitura || leitura.aba !== tabId || leitura.atual !== casa || !(passoAtual(leitura) || {}).tx) return;
+  const respostas = Array.isArray(msg && msg.respostas) ? msg.respostas.slice(0, 20) : [];
+  leitura.extras = Array.isArray(leitura.extras) ? leitura.extras : [];
+  if (respostas.length) leitura.extras.push({ pagina: String((msg && msg.pagina) || '').slice(0, 200), respostas });
+  await sessao.set({ leitura });
+  if (await proximoPasso(leitura)) return;
+  if (CASAS[casa].soTransacoes) await enviarTransacoes(casa, leitura);
+  await seguir(leitura);
+}
+
+// Casa só de transações (Cloudbet): manda ao PC o que as páginas mostraram.
+async function enviarTransacoes(casa, leitura) {
+  const extras = leitura.extras || [];
+  const r = extras.length ? await enviar(casa, [{ pagina: casa + ':transacoes', respostas: [], extras }])
+    : { ok: false, semApostas: true, erro: CASAS[casa].semApostas };
+  leitura.extras = [];
+  await sessao.set({ leitura, [chave('ultimo', casa)]: { em: Date.now(), pagina: casa + ':transacoes', r, como: leitura.origem } });
+  await atualizarSelo();
 }
 
 // Próxima casa da fila; sem mais casas, fim da leitura.
@@ -248,11 +308,12 @@ async function seguir(leitura) {
   for (;;) {
     if (!leitura.fila.length) return terminarLeitura(leitura);
     leitura.atual = leitura.fila.shift();
-    leitura.passo = leitura.atual === 'stake' ? 'ativas' : '';
+    leitura.passo = 0;
+    leitura.extras = [];
     leitura.desde = Date.now();
     await sessao.set({ leitura });
     chrome.alarms.create('fim-casa', { delayInMinutes: LIMITE_CASA_MIN });
-    await chrome.tabs.update(leitura.aba, { url: enderecoDe(leitura.atual) }).catch(() => {});
+    await chrome.tabs.update(leitura.aba, { url: passosDe(leitura.atual)[0].url }).catch(() => {});
     return;
   }
 }
@@ -289,7 +350,7 @@ async function lerCasas(casas, { visivel = false } = {}) {
     if (!lista.length) return { ok: false, erro: 'Nenhuma casa para ler.' };
     // A aba nasce vazia e só recebe o endereço depois que a leitura está guardada.
     const aba = await chrome.tabs.create({ url: 'about:blank', active: !!visivel });
-    const nova = { aba: aba.id, casas: lista, atual: null, fila: lista.slice(), passo: '', inicio: Date.now(), desde: Date.now(),
+    const nova = { aba: aba.id, casas: lista, atual: null, fila: lista.slice(), passo: 0, extras: [], inicio: Date.now(), desde: Date.now(),
       origem: visivel ? 'uma' : 'botao', fechar: !visivel };
     await sessao.set({ leitura: nova });
     await seguir(nova);
@@ -314,17 +375,6 @@ async function stakeAbriu(tabId, caminho) {
 }
 
 /* ------------------------------------------------------------------
-   Casas em aprendizado (Marathonbet)
-   ------------------------------------------------------------------ */
-async function aprender(casa, msg) {
-  const respostas = (Array.isArray(msg.respostas) ? msg.respostas : []).slice(0, 40);
-  const html = typeof msg.html === 'string' ? msg.html.slice(0, 1500000) : '';
-  if (!respostas.length && !html) return;
-  const r = await chamarPrograma({ tipo: 'aprender', casa, pagina: String(msg.pagina || '').slice(0, 300), respostas, html });
-  await sessao.set({ [chave('aprendido', casa)]: { em: Date.now(), r } });
-}
-
-/* ------------------------------------------------------------------
    Janelinha da extensão
    ------------------------------------------------------------------ */
 async function acaoDoPopup(msg) {
@@ -335,14 +385,9 @@ async function acaoDoPopup(msg) {
       const s = await sessao.get([kp, ku]);
       casas[casa] = { nome: CASAS[casa].nome, ultimo: s[ku] || null, pendentes: (s[kp] || []).length };
     }
-    const aprendendo = {};
-    for (const casa of Object.keys(APRENDER)) {
-      const k = chave('aprendido', casa);
-      aprendendo[casa] = { nome: APRENDER[casa].nome, ultimo: (await sessao.get(k))[k] || null };
-    }
     const { ultimaLeitura = null } = await local.get('ultimaLeitura');
     const { leitura } = await sessao.get('leitura');
-    return { versao: 2, casas, aprendendo, leitura: { ultima: ultimaLeitura, lendo: !!leitura, atual: leitura ? CASAS[leitura.atual] && CASAS[leitura.atual].nome : '' } };
+    return { versao: 2, casas, leitura: { ultima: ultimaLeitura, lendo: !!leitura, atual: leitura ? CASAS[leitura.atual] && CASAS[leitura.atual].nome : '' } };
   }
   if (msg.acao === 'programa') return chamarPrograma({ tipo: 'ping' });
   if (msg.acao === 'tudo') return lerCasas(TODAS);
@@ -384,7 +429,7 @@ async function acaoDoPopup(msg) {
 // Só os leitores rodando na página principal do site da casa.
 async function deQueCasa(msg, sender) {
   if (!sender.tab || sender.frameId !== 0) return null;
-  const casa = TODAS.find((k) => CASAS[k].mensagem === msg.tipo);
+  const casa = TODAS.find((k) => CASAS[k].mensagem && CASAS[k].mensagem === msg.tipo);
   if (!casa) return null;
   return CASAS[casa].origem.test(sender.url || '') ? casa : null;
 }
@@ -400,10 +445,9 @@ chrome.runtime.onMessage.addListener((msg, sender, responder) => {
     if (sender.tab && sender.frameId === 0 && CASAS.stake.origem.test(sender.url || '')) stakeAbriu(sender.tab.id, msg.caminho);
     return false;
   }
-  if (msg.tipo === 'aprender') {
-    // Vale qualquer quadro da casa (a parte de esportes de algumas casas fica num iframe do próprio site).
-    const a = APRENDER[msg.casa];
-    if (a && sender.tab && a.origem.test(sender.url || '')) aprender(msg.casa, msg);
+  if (msg.tipo === 'transacoes') {
+    const casa = sender.tab && sender.frameId === 0 ? TODAS.find((k) => CASAS[k].origem.test(sender.url || '')) : null;
+    if (casa) emFila(() => transacoesLidas(sender.tab.id, casa, msg));
     return false;
   }
   deQueCasa(msg, sender).then((casa) => { if (casa) paginaLida(casa, msg, sender.tab.id); });
@@ -416,6 +460,8 @@ chrome.alarms.onAlarm.addListener((a) => {
   emFila(async () => {
     const { leitura } = await sessao.get('leitura');
     if (!leitura) return;
+    // Página de transações que não respondeu: segue para a próxima página da casa sem aviso.
+    if ((passoAtual(leitura) || {}).tx) return transacoesLidas(leitura.aba, leitura.atual, { respostas: [] });
     await semResposta(leitura.atual, leitura.origem);
     await seguir(leitura);
   });
@@ -431,9 +477,9 @@ chrome.tabs.onRemoved.addListener((tabId) => emFila(async () => {
   if (fluxos[tabId]) { delete fluxos[tabId]; await sessao.set({ fluxos }); }
 }));
 
-// Versão 2.0: a leitura sozinha e a "janela da leitura" saíram. Versão 2.4.3: a Melbet saiu. Ao instalar/atualizar,
-// tira os alarmes, a opção e a janela antigos e as sobras da Melbet (leitores registrados no endereço dela, a permissão
-// desse endereço e o que ficou guardado).
+// Versão 2.0: a leitura sozinha e a "janela da leitura" saíram. Versão 2.4.3: a Melbet saiu. Versão 2.5.0: o
+// aprendizado da Marathonbet saiu. Ao instalar/atualizar, tira os alarmes, a opção e a janela antigos e as sobras da
+// Melbet (leitores registrados no endereço dela, a permissão desse endereço e o que ficou guardado) e da Marathonbet.
 async function arrumarVersaoAntiga() {
   for (const n of ['leitura', 'leitura-abrir', 'leitura-22h45', 'fim-leitura']) await chrome.alarms.clear(n);
   await local.remove('auto');
@@ -447,7 +493,7 @@ async function arrumarVersaoAntiga() {
   const { melbet } = await local.get('melbet');
   if (melbet && /^https:\/\/[a-z0-9.-]+$/i.test(melbet.origem || '')) await chrome.permissions.remove({ origins: [melbet.origem + '/*'] }).catch(() => {});
   await local.remove('melbet');
-  await sessao.remove(['ultimo:melbet', 'pendentes:melbet', 'candidatoMelbet', 'paginaEnviada:melbet', 'paginaEspera:melbet']);
+  await sessao.remove(['ultimo:melbet', 'pendentes:melbet', 'candidatoMelbet', 'paginaEnviada:melbet', 'paginaEspera:melbet', 'aprendido:marathonbet']);
 }
 chrome.runtime.onInstalled.addListener(() => { arrumarVersaoAntiga(); });
 chrome.runtime.onStartup.addListener(() => { arrumarVersaoAntiga(); });

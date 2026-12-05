@@ -30,9 +30,14 @@ if ((Resolve-Path $origem).Path -ne (Resolve-Path $base).Path) {
     Copy-Item (Join-Path $PSScriptRoot '*.ps1') $destRobo -Force
     Copy-Item (Join-Path $PSScriptRoot 'extensao\*') $destExtensao -Recurse -Force
 }
-# Sobras: extensão 1.x (janela "Leitura de apostas"; a 2.0 só lê quando o Lucas pede) e Melbet (saiu na 2.4.3).
-foreach ($sobra in 'leitura.html', 'melbet.js', 'melbet-pagina.js') {
+# Sobras: extensão 1.x (janela "Leitura de apostas"; a 2.0 só lê quando o Lucas pede), Melbet (saiu na 2.4.3) e
+# aprendizado da Marathonbet (saiu na 2.5.0: conta restrita a saques).
+foreach ($sobra in 'leitura.html', 'melbet.js', 'melbet-pagina.js', 'aprender.js', 'aprender-pagina.js') {
     Remove-Item (Join-Path $destExtensao $sobra) -Force -ErrorAction SilentlyContinue
+}
+# O que o aprendizado guardou no PC (formato das páginas da Marathonbet e da MyStake, que já tem leitor).
+foreach ($sobra in 'aprender-marathonbet.json', 'aprender-mystake.json') {
+    Remove-Item (Join-Path $base $sobra) -Force -ErrorAction SilentlyContinue
 }
 $node = (Get-Command node.exe -ErrorAction SilentlyContinue).Source
 if (-not $node) { $node = Join-Path $env:ProgramFiles 'nodejs\node.exe' }

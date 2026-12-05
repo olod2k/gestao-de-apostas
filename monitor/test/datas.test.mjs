@@ -133,7 +133,7 @@ test('coletor parado: casas da extensão nunca contam (só são lidas quando o L
   ];
   const state = { 'stake:s': { at: velho }, 'cloudbet:c': { at: velho }, 'melbet:m': { at: velho } };
   assert.deepEqual(stopped(collectors(accounts, state), now).map((c) => c.acc.id), ['c']);
-  for (const c of ['stake', 'duel', 'weiss', 'betrebels', 'melbet', 'mystake', 'marathonbet']) assert.ok(EXTENSAO.has(c), c);
+  for (const c of ['stake', 'duel', 'weiss', 'betrebels', 'melbet', 'mystake', 'onewin']) assert.ok(EXTENSAO.has(c), c);
 });
 
 test('datas-jogos.json: junta as datas novas, só de fichas de coletor; arquivo estragado não para nada', () => {

@@ -251,7 +251,7 @@ test('mensagem: diferença em reais e o texto do registro sem valores', () => {
   const f = blocoSaldo(Object.assign({}, r, { sobra: -200, sobraBRL: -200, sobraU: -20, nRegistrados: 1, registrado: -100 }));
   assert.match(f, /faltou -R\$ 200,00/);
   assert.match(f, /Já registrado no app no período \(depósitos − saques\): -R\$ 100,00/);
-  assert.match(f, /Foi saque, ou aposta que ficou fora do app/);
+  assert.match(f, /Foi saque ou aposta que ficou fora do app/);
   assert.equal(blocoSaldo({ estado: 'espera' }), '');
   assert.equal(blocoSaldo({ estado: 'confere' }), '');
   for (const e of ['inicio', 'confere', 'explicada', 'espera', 'diferenca', 'erro']) assert.doesNotMatch(textoConciliacao({ estado: e }), /\d/);

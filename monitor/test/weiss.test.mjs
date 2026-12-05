@@ -72,7 +72,7 @@ test('leitor: múltipla com e sem detalhe, turfe, bônus e cashout parcial', () 
   const semDet = converter(resumo({ id: 7000000003, type: 1, selectionsCount: 3 }));
   assert.equal(semDet.kind, 'multipla');
   assert.equal(semDet.review, true, 'múltipla sem as pernas fica para conferir');
-  assert.deepEqual(converter(resumo(), detalhe({}, [selecao({ sportId: 165 })]).bet), { ignorar: 'turfe' });
+  assert.deepEqual(converter(resumo(), detalhe({}, [selecao({ sportId: 165 })]).bet), { extId: 'turfe-7000000001', placedAt: 1795356000500, odd: 1.9, currency: 'USDT', stake: 10, payout: 19, status: 'win', semFicha: 'turfe' });
   assert.equal(converter(resumo({ bonusPart: 2 })).review, true);
   assert.equal(converter(resumo({ partialCashouts: [{ amount: 3 }] })).review, true);
   const r = lerApostasWeiss([lista([resumo(), resumo({ id: 7000000009, status: 77 })]), { url: HIST, corpo: '{quebrado' }]);

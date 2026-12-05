@@ -1,7 +1,8 @@
 // Parte de fundo da extensão (robo/extensao/fundo.js, versão 2.0) com um Chrome falso: só lê quando o Lucas pede
 // (página que ele abre ou botão), "Ler todas as casas agora" numa aba no fundo que fecha no fim, Stake aberta pelo menu
-// do site (recarrega a aba dele uma vez), aviso de login caído (a Melbet saiu na 2.4.3) e casas
-// em aprendizado. Nada de rede: o programa do PC é falso.
+// do site (recarrega a aba dele uma vez), aviso de login caído (a Melbet saiu na 2.4.3; o aprendizado da Marathonbet
+// na 2.5.0) e as páginas de transações (depósitos, saques, cassino) antes das apostas na leitura pedida (2.5.0).
+// Nada de rede: o programa do PC é falso.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -94,6 +95,14 @@ function doPopup(r, acao, extra = {}) {
   return new Promise((ok) => r.ev.msg.disparar(Object.assign({ tipo: 'popup', acao }, extra), { id: ID, url: POPUP }, (x) => ok(simples(x))));
 }
 const apostas = (r) => r.nativas.filter((m) => m.tipo === 'apostas');
+// Leitura pedida: a aba passa primeiro pelas páginas de transações da casa; o transacoes.js de cada uma responde.
+async function passarTransacoes(r, aba, respostas = []) {
+  for (let i = 0; i < 10 && /ler-transacoes/.test(urlDe(r, aba) || ''); i++) {
+    const url = urlDe(r, aba);
+    daPagina(r, aba, url, { tipo: 'transacoes', pagina: new URL(url).pathname, respostas: i === 0 ? respostas : [] });
+    await esperar();
+  }
+}
 
 test('fundo: nada é lido sozinho — sem alarmes de leitura; a versão antiga perde os alarmes, a opção e a janela da leitura', async () => {
   const r = chromeFalso();
@@ -115,8 +124,8 @@ test('fundo: nada é lido sozinho — sem alarmes de leitura; a versão antiga p
   const e = await doPopup(r, 'estado');
   assert.equal(e.versao, 2);
   assert.equal(e.leitura.lendo, false);
-  assert.deepEqual(Object.keys(e.casas), ['stake', 'duel', 'weiss', 'betrebels', 'mystake', 'onewin']);
-  assert.deepEqual(Object.keys(e.aprendendo), ['marathonbet']);
+  assert.deepEqual(Object.keys(e.casas), ['stake', 'duel', 'weiss', 'betrebels', 'mystake', 'onewin', 'cloudbet']);
+  assert.equal(e.aprendendo, undefined, 'o aprendizado (Marathonbet) saiu na 2.5.0');
 });
 
 test('fundo: página aberta pelo Lucas — lê em silêncio o que a página recebeu (com o saldo); sem apostas não acende o "!"', async () => {
@@ -195,6 +204,7 @@ test('fundo: página deixada aberta (1win pede a lista a cada 10 s) — mesma li
   await doPopup(r, 'ler', { casa: 'onewin' });
   await esperar();
   const aba = r.abasNovas.at(-1).id;
+  await passarTransacoes(r, aba);
   daPagina(r, aba, ONEWIN, lista('A'));
   await esperar();
   assert.equal(apostas(r).length, 4);
@@ -235,12 +245,14 @@ test('fundo: "Ler todas as casas agora" — uma aba no fundo, as casas uma de ca
   assert.equal(r.abasNovas.length, 1);
   assert.equal(r.abasNovas[0].active, false, 'aba no fundo: o Lucas continua no que estava');
   const aba = r.abasNovas[0].id;
-  assert.equal(urlDe(r, aba), STAKE);
+  assert.equal(urlDe(r, aba), 'https://stake.com/pt/transactions/deposits/banking#ler-transacoes', 'primeiro os depósitos');
   assert.ok(r.alarmes['fim-casa'], 'prazo de cada casa');
   let e = await doPopup(r, 'estado');
   assert.equal(e.leitura.lendo, true);
   assert.equal(e.leitura.atual, 'Stake');
   assert.deepEqual(await doPopup(r, 'tudo'), { ok: false, erro: 'Já estou lendo as casas: espere um minuto.' });
+  await passarTransacoes(r, aba);
+  assert.equal(urlDe(r, aba), STAKE, 'depósitos, saques e cassino; depois as apostas');
 
   // Stake: em aberto e depois encerradas, na mesma aba
   daPagina(r, aba, STAKE, { tipo: 'stake-pagina', pagina: '/pt/my-bets/sports', respostas: [{ a: 1 }] });
@@ -249,16 +261,21 @@ test('fundo: "Ler todas as casas agora" — uma aba no fundo, as casas uma de ca
   // sobra da Stake chegando depois que a aba já foi para outra casa: ignorada
   daPagina(r, aba, STAKE_ENC, { tipo: 'stake-pagina', pagina: '/pt/my-bets/sports/settled', respostas: [{ b: 1 }] });
   await esperar();
+  assert.equal(urlDe(r, aba), 'https://duel.com/transactions/deposits#ler-transacoes');
+  await passarTransacoes(r, aba);
   assert.equal(urlDe(r, aba), DUEL);
   daPagina(r, aba, STAKE_ENC, { tipo: 'stake-pagina', pagina: '/pt/my-bets/sports/settled', respostas: [{ c: 1 }] });
   daPagina(r, aba, 'https://duel.com/sports?bt-path=%2Fbets#ler-apostas', { tipo: 'duel-pagina', pagina: 'duel:todas', respostas: [{ d: 1 }] });
   await esperar();
+  await passarTransacoes(r, aba);
   assert.equal(urlDe(r, aba), WEISS);
   daPagina(r, aba, 'https://weiss.bet/pt-br/sport/betHistory#ler-apostas', { tipo: 'weiss-pagina', pagina: 'weiss:processadas', respostas: [{ w: 1 }] });
   await esperar();
+  await passarTransacoes(r, aba);
   assert.equal(urlDe(r, aba), BETREBELS);
   daPagina(r, aba, 'https://www.betrebels.com/sports?page=betHistory#ler-apostas', { tipo: 'betrebels-pagina', pagina: 'betrebels:processadas', respostas: [{ x: 1 }] });
   await esperar();
+  await passarTransacoes(r, aba);
   // depois a MyStake
   assert.equal(urlDe(r, aba), MYSTAKE);
   assert.deepEqual(r.abasFechadas, []);
@@ -267,12 +284,17 @@ test('fundo: "Ler todas as casas agora" — uma aba no fundo, as casas uma de ca
   daPagina(r, aba, MYSTAKE, { tipo: 'mystake-pagina', pagina: 'mystake:historico', respostas: [{ m: 1 }], saldo: { valor: 12.5, moeda: 'BRL' } });
   await esperar();
   // depois a 1win
+  await passarTransacoes(r, aba);
   assert.equal(urlDe(r, aba), ONEWIN);
   daPagina(r, aba, 'https://1win.com/betting/bets-history', { tipo: 'onewin-pagina', pagina: 'onewin:historico', respostas: [{ o: 1 }] });
   await esperar();
+  // e a Cloudbet, só as transações (sem nada na página: aviso, sem mandar ao PC)
+  assert.equal(urlDe(r, aba), 'https://www.cloudbet.com/en/account/history#ler-transacoes');
+  await passarTransacoes(r, aba);
   assert.deepEqual(r.abasFechadas, [aba], 'fim: a aba fecha sozinha');
   assert.equal(r.alarmes['fim-casa'], undefined);
   assert.deepEqual(apostas(r).map((m) => m.casa), ['stake', 'stake', 'duel', 'weiss', 'betrebels', 'mystake', 'onewin']);
+  assert.match((await doPopup(r, 'estado')).casas.cloudbet.ultimo.r.erro, /transações da Cloudbet/);
   assert.deepEqual(apostas(r)[5].paginas, [{ pagina: 'mystake:historico', respostas: [{ m: 1 }], saldo: { valor: 12.5, moeda: 'BRL' } }]);
   assert.deepEqual(apostas(r)[1].paginas.map((p) => p.pagina), ['/pt/my-bets/sports', '/pt/my-bets/sports/settled'], 'simulação da Stake junta as páginas');
   e = await doPopup(r, 'estado');
@@ -288,9 +310,13 @@ test('fundo: casa que não responde no prazo fica com o aviso e a leitura segue;
   await doPopup(r, 'tudo');
   await esperar();
   const aba = r.abasNovas[0].id;
-  r.ev.alarme.disparar({ name: 'fim-casa' }); // Stake sem login volta para a página inicial: nada chega
-  await esperar();
-  assert.equal(urlDe(r, aba), DUEL);
+  // Stake sem login volta para a página inicial: nada chega. As páginas de transações passam sem aviso; a de apostas avisa.
+  for (let i = 0; i < 4; i++) {
+    assert.ok(/stake\.com/.test(urlDe(r, aba)));
+    r.ev.alarme.disparar({ name: 'fim-casa' });
+    await esperar();
+  }
+  assert.equal(urlDe(r, aba), 'https://duel.com/transactions/deposits#ler-transacoes');
   const e = await doPopup(r, 'estado');
   assert.match(e.casas.stake.ultimo.r.erro, /não respondeu a tempo/);
   assert.equal(r.selo, '!');
@@ -307,17 +333,20 @@ test('fundo: sem login numa leitura pedida — "!" no ícone e aviso para o prog
   await doPopup(r, 'tudo');
   await esperar();
   const aba = r.abasNovas[0].id;
+  await passarTransacoes(r, aba);
   daPagina(r, aba, STAKE, { tipo: 'stake-pagina', pagina: '/pt/my-bets/sports', respostas: [{ a: 1 }] });
   await esperar();
   daPagina(r, aba, STAKE_ENC, { tipo: 'stake-pagina', pagina: '/pt/my-bets/sports/settled', respostas: [{ b: 1 }] });
   await esperar();
+  await passarTransacoes(r, aba, [{ url: 'https://duel.com/api/v2/user/transactions?type=deposits', corpo: '{}' }]);
   daPagina(r, aba, 'https://duel.com/sports?bt-path=%2Fbets#ler-apostas', { tipo: 'duel-pagina', pagina: 'duel:abertas', respostas: [], semLogin: true, diag: { motivo: 'sem-login' } });
   await esperar();
   assert.deepEqual(r.nativas.filter((m) => m.tipo === 'semLogin'), [{ tipo: 'semLogin', casa: 'duel' }]);
+  assert.deepEqual(apostas(r).map((m) => m.casa), ['stake', 'stake'], 'sem login: as transações da Duel não vão sozinhas');
   const e = await doPopup(r, 'estado');
   assert.match(e.casas.duel.ultimo.r.erro, /não está logado na Duel/);
   assert.equal(r.selo, '!');
-  assert.equal(urlDe(r, aba), WEISS, 'a leitura segue para a próxima casa');
+  assert.equal(urlDe(r, aba), 'https://weiss.bet/pt-br/account/transactions?cashier=cashier-history#ler-transacoes', 'a leitura segue para a próxima casa');
 });
 
 test('fundo: "Abrir só a ..." — aba na frente, continua aberta no fim', async () => {
@@ -326,6 +355,7 @@ test('fundo: "Abrir só a ..." — aba na frente, continua aberta no fim', async
   await esperar();
   assert.equal(r.abasNovas[0].active, true);
   const aba = r.abasNovas[0].id;
+  await passarTransacoes(r, aba);
   assert.equal(urlDe(r, aba), WEISS);
   daPagina(r, aba, 'https://weiss.bet/pt-br/sport/betHistory#ler-apostas', { tipo: 'weiss-pagina', pagina: 'weiss:processadas', respostas: [{ w: 1 }] });
   await esperar();
@@ -360,22 +390,55 @@ test('fundo: sobras da Melbet (até a 2.4.2) saem ao atualizar — leitores regi
   assert.equal(apostas(r).length, 0);
 });
 
-test('fundo: casa em aprendizado (Marathonbet) — só guarda no PC; de outro site ou casa que já tem leitor, nada', async () => {
-  const r = chromeFalso({ programa: (m) => (m.tipo === 'aprender' ? { ok: true, guardadas: 3 } : { ok: true }) });
-  // a parte de esportes de algumas casas fica num quadro do próprio site: vale qualquer quadro
-  daPagina(r, 4, 'https://www.marathonbet.com/su/quadro', { tipo: 'aprender', casa: 'marathonbet', pagina: '/su/quadro (quadro)', respostas: [{ url: 'u', corpo: {} }] }, 3);
-  daPagina(r, 4, 'https://www.mystake.com/sportsbookv4/index.html', { tipo: 'aprender', casa: 'mystake', respostas: [{ url: 'u', corpo: {} }] }, 3);
-  daPagina(r, 4, 'https://evil.example.com/', { tipo: 'aprender', casa: 'marathonbet', respostas: [{ url: 'u', corpo: {} }] });
-  daPagina(r, 4, 'https://www.marathonbet.com/en/', { tipo: 'aprender', casa: 'mystake', respostas: [{ url: 'u', corpo: {} }] });
-  daPagina(r, 4, 'https://www.marathonbet.com/en/myaccount/bets', { tipo: 'aprender', casa: 'marathonbet', pagina: '/en/myaccount/bets', respostas: [], html: '<div>…</div>' });
-  daPagina(r, 4, 'https://www.marathonbet.com/en/', { tipo: 'aprender', casa: 'marathonbet', respostas: [] });
+test('fundo: transações na leitura pedida — vão junto com a primeira página de apostas; Cloudbet manda só as transações', async () => {
+  const r = chromeFalso({ programa: () => ({ ok: true, lidas: 1, transacoes: { novas: 1 } }) });
+  await doPopup(r, 'ler', { casa: 'stake' });
   await esperar();
-  assert.deepEqual(r.nativas.map((m) => [m.tipo, m.casa]), [['aprender', 'marathonbet'], ['aprender', 'marathonbet']]);
-  assert.equal(apostas(r).length, 0, 'nada vai para o app');
+  const aba = r.abasNovas[0].id;
+  // página de apostas chegando enquanto a aba está numa página de transações: ignorada (quem lê ali é o transacoes.js)
+  daPagina(r, aba, STAKE, { tipo: 'stake-pagina', pagina: '/pt/my-bets/sports', respostas: [{ cedo: 1 }] });
+  // transações de outra aba ou de outro site: ignoradas
+  daPagina(r, 99, 'https://stake.com/pt/transactions/deposits/banking#ler-transacoes', { tipo: 'transacoes', pagina: '/x', respostas: [{ url: 'dom:stake-depositos' }] });
+  daPagina(r, aba, 'https://evil.example.com/', { tipo: 'transacoes', pagina: '/x', respostas: [{ url: 'dom:stake-depositos' }] });
+  await esperar();
+  assert.equal(urlDe(r, aba), 'https://stake.com/pt/transactions/deposits/banking#ler-transacoes');
+  const dep = { url: 'dom:stake-depositos', cabecalho: ['Data', 'Valor', 'Status', 'ID'], linhas: [['01/12/2026', 'R$50.00', 'Bem-Sucedido', '1']] };
+  daPagina(r, aba, urlDe(r, aba), { tipo: 'transacoes', pagina: '/pt/transactions/deposits/banking', respostas: [dep] });
+  await esperar();
+  assert.equal(urlDe(r, aba), 'https://stake.com/pt/transactions/withdrawals/banking#ler-transacoes');
+  r.ev.alarme.disparar({ name: 'fim-casa' }); // saques sem resposta: segue sem aviso
+  await esperar();
+  assert.equal(urlDe(r, aba), 'https://stake.com/pt/my-bets/casino#ler-transacoes');
+  daPagina(r, aba, urlDe(r, aba), { tipo: 'transacoes', pagina: '/pt/my-bets/casino', respostas: [{ url: 'ssr:stake-cassino', corpo: '[]' }] });
+  await esperar();
+  assert.equal(urlDe(r, aba), STAKE);
+  assert.equal(apostas(r).length, 0, 'nada foi ao PC ainda');
+  daPagina(r, aba, STAKE, { tipo: 'stake-pagina', pagina: '/pt/my-bets/sports', respostas: [{ a: 1 }] });
+  await esperar();
+  assert.deepEqual(apostas(r)[0].paginas, [{ pagina: '/pt/my-bets/sports', respostas: [{ a: 1 }], extras: [
+    { pagina: '/pt/transactions/deposits/banking', respostas: [dep] },
+    { pagina: '/pt/my-bets/casino', respostas: [{ url: 'ssr:stake-cassino', corpo: '[]' }] },
+  ] }], 'as transações vão junto com a primeira página de apostas');
+  daPagina(r, aba, STAKE_ENC, { tipo: 'stake-pagina', pagina: '/pt/my-bets/sports/settled', respostas: [{ b: 1 }] });
+  await esperar();
+  assert.equal(apostas(r)[1].paginas.at(-1).extras, undefined, 'só uma vez');
+
+  // Página que o próprio Lucas abriu: transações não são lidas (o transacoes.js nem roda sem o marcador)
+  daPagina(r, 55, 'https://duel.com/transactions/deposits', { tipo: 'transacoes', pagina: '/transactions/deposits', respostas: [{ url: 'x' }] });
+  await esperar();
+  assert.equal(apostas(r).length, 2);
+
+  // Cloudbet: só as transações, mandadas ao PC no fim
+  await doPopup(r, 'ler', { casa: 'cloudbet' });
+  await esperar();
+  const aba2 = r.abasNovas.at(-1).id;
+  const tx = { url: 'https://www.cloudbet.com/iam-payments/v2/history?page=1', corpo: '{"transactions":[]}' };
+  await passarTransacoes(r, aba2, [tx]);
+  assert.deepEqual(apostas(r).at(-1), { tipo: 'apostas', casa: 'cloudbet', paginas: [{ pagina: 'cloudbet:transacoes', respostas: [],
+    extras: [{ pagina: '/en/account/history', respostas: [tx] }] }], confirmar: false });
   const e = await doPopup(r, 'estado');
-  assert.equal(e.aprendendo.marathonbet.ultimo.r.guardadas, 3);
-  assert.equal(e.aprendendo.mystake, undefined, 'a MyStake já tem leitor');
-  assert.equal(e.casas.mystake.nome, 'MyStake');
+  assert.equal(e.casas.cloudbet.ultimo.r.ok, true);
+  assert.equal(e.leitura.lendo, false);
 });
 
 /* ------------------------------------------------------------------

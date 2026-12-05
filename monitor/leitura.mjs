@@ -29,7 +29,7 @@ export function soLeitura(store, plano) {
   return Object.assign({}, store, {
     create(bet) { plano.push({ tipo: 'nova', bet }); },
     update(id, fields) { plano.push({ tipo: 'liga', id, fields }); },
-    setBalance() {}, saveState() {}, async commit() {}, async addMonitorAccount() {},
+    setBalance() {}, saveState() {}, async commit() {}, async addMonitorAccount() {}, async setHouseTxs() {},
   });
 }
 const br = (iso) => (iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) : '');

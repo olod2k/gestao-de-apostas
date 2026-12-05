@@ -26,7 +26,7 @@ const diaTxt = (iso) => `${SEMANA[new Date(iso + 'T12:00:00Z').getUTCDay()]}, ${
 const quando = (at, now) => { const d = dataHora(at); return (localDate(at) === localDate(now) ? '' : `em ${d.data} `) + `às ${d.hora}`; };
 
 // Casas da extensão do Chrome (chave do estado "<casa>:<conta>").
-export const EXTENSAO = new Set(['stake', 'duel', 'weiss', 'betrebels', 'melbet', 'mystake', 'onewin', 'marathonbet']);
+export const EXTENSAO = new Set(['stake', 'duel', 'weiss', 'betrebels', 'melbet', 'mystake', 'onewin']);
 // Contas com coletor automático e a última verificação de cada uma (monitor/state["<casa>:<conta>"].at).
 export function collectors(accounts, state) {
   const out = [];

@@ -244,12 +244,15 @@ const statusVisto = (b) => (b.marca != null && b.marca !== '' ? `${b.status}~${b
 // lista das apostas em aberto (true nas APIs; nas casas da extensão, o leitor diz; sem nada, deduz pelas apostas).
 // O resultado vai em n.conciliacao e o resumo da conta fica no estado (state[key].conc). Falha na conferência nunca
 // para a leitura: o resumo anterior continua.
+// Aposta com semFicha (turfe) nunca vira ficha nem entra no estado: só vai para a conferência do saldo, junto com os
+// movimentos (cassino e "outros" lidos das transações da casa; cassinoVisivel = a leitura trouxe a lista do cassino).
 export async function runCollector({ key, account, bets, balance, store, rate, state, source = 'api', duvida = 'nova', now = Date.now(), extra = null,
-  conciliar = null, abertasCompletas }) {
+  conciliar = null, abertasCompletas, movimentos = [], cassinoVisivel = false }) {
   // lidas e balance: para o resumo da casa no começo da mensagem do Telegram (avisos.mjs).
   const n = { lidas: (bets || []).length, novas: 0, casadas: 0, conferir: 0, atualizadas: 0, adiadas: 0, ignoradas: 0, mercados: 0, semMercado: 0, datas: 0,
     saldo: false, balance: null, eventos: [], datasJogo: {} };
-  bets = (bets || []).map(cashoutCancelado);
+  const semFicha = (bets || []).filter((b) => b && b.semFicha);
+  bets = (bets || []).filter((b) => b && !b.semFicha).map(cashoutCancelado);
   state = state || await store.state();
   const prevSeen = (state[key] && state[key].seen) || {};
   const seen = Object.assign({}, prevSeen);
@@ -467,7 +470,8 @@ export async function runCollector({ key, account, bets, balance, store, rate, s
   let conc = (state[key] && state[key].conc) || null;
   if (conciliar) {
     try {
-      const r = await conciliar({ conc, bets, balance: balance && Number.isFinite(balance.amount) ? balance : null, prevSeen, account, store, rate, now, abertasCompletas });
+      const r = await conciliar({ conc, bets: [...bets, ...semFicha], balance: balance && Number.isFinite(balance.amount) ? balance : null, prevSeen, account, store,
+        rate, now, abertasCompletas, movimentos, cassinoVisivel });
       conc = r.conc;
       n.conciliacao = r.resultado;
     } catch (e) {

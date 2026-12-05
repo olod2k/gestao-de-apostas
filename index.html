@@ -1142,7 +1142,7 @@
             <div class="field"><label for="acc-name">Nome da conta</label><input type="text" id="acc-name" placeholder="Cloudbet principal"></div>
             <div class="field"><label for="acc-bank">Banca</label><select id="acc-bank"></select></div>
             <div class="field"><label for="acc-currency">Moeda da casa</label><select id="acc-currency"><option value="BRL">BRL (real)</option><option value="USDT">USDT</option><option value="USDC">USDC</option><option value="BTC">BTC</option><option value="ETH">ETH</option><option value="USD">USD</option><option value="EUR">EUR</option></select></div>
-            <div class="field"><label for="acc-collector">Coletor</label><select id="acc-collector"><option value="api">API oficial (Cloudbet, 4casters)</option><option value="robo">Robô no PC</option><option value="extensao">Extensão do Chrome (Stake, Duel, Weiss, Betrebels, MyStake, 1win, Marathonbet)</option><option value="print">Print do bilhete</option></select></div>
+            <div class="field"><label for="acc-collector">Coletor</label><select id="acc-collector"><option value="api">API oficial (Cloudbet, 4casters)</option><option value="robo">Robô no PC</option><option value="extensao">Extensão do Chrome (Stake, Duel, Weiss, Betrebels, MyStake, 1win)</option><option value="print">Print do bilhete</option></select></div>
             <div class="form-actions"><button type="button" class="btn-primary" id="acc-save">Salvar conta</button><button type="button" class="btn-ghost" id="acc-cancel">Cancelar</button></div>
           </form>
           <p class="status-line" id="acc-status"></p>
@@ -3104,10 +3104,16 @@ function renderBanca(){
   $('houses-total').textContent = hr.length ? 'Total ' + fmtBRL(hr.reduce((s,h) => s + h.saldo, 0)) : '';
   if(!$('tx-date').value) $('tx-date').value = todayISO();
   const txs = settings.houses.txs.slice().sort((a,b) => (b.date||'').localeCompare(a.date||''));
-  $('tx-list').innerHTML = txs.length ? txs.slice(0, 60).map(t => `<div class="row-item"><div><div class="name">${t.type === 'saq' ? 'Saque' : 'Depósito'} · ${esc(t.house)}</div><div class="meta">${dateBR(t.date)}</div></div><div class="acts"><span class="mono ${t.type === 'saq' ? 'neg' : 'pos'}">${t.type === 'saq' ? '-' : '+'}${fmtBRL(t.amount)}</span><button type="button" class="btn-sm" data-tx-del="${esc(t.id)}" aria-label="Apagar lançamento">×</button></div></div>`).join('') : '<p class="help">Nenhum lançamento.</p>';
+  $('tx-list').innerHTML = txs.length ? txs.slice(0, 60).map(t => `<div class="row-item"><div><div class="name">${t.type === 'saq' ? 'Saque' : 'Depósito'} · ${esc(t.house)}</div><div class="meta">${dateBR(t.date)}${t.extId ? ' · lido da casa' + (t.orig && t.orig.currency && t.orig.currency !== 'BRL' ? ' (' + esc(String(t.orig.currency)) + ')' : '') : ''}</div></div><div class="acts"><span class="mono ${t.type === 'saq' ? 'neg' : 'pos'}">${t.type === 'saq' ? '-' : '+'}${fmtBRL(t.amount)}</span><button type="button" class="btn-sm" data-tx-del="${esc(t.id)}" aria-label="Apagar lançamento">×</button></div></div>`).join('') : '<p class="help">Nenhum lançamento.</p>';
   $$('[data-tx-del]').forEach(b => b.addEventListener('click', () => {
-    if(!window.confirm('Apagar este lançamento?')) return;
+    const tx = settings.houses.txs.find(t => t.id === b.dataset.txDel);
+    if(!window.confirm(tx && tx.extId ? 'Apagar este lançamento? Ele foi lido da casa pelo monitor e não volta nas próximas leituras.' : 'Apagar este lançamento?')) return;
     settings.houses.txs = settings.houses.txs.filter(t => t.id !== b.dataset.txDel);
+    // Lido da casa (monitor): guarda o ID para o coletor não registrar de novo (monitor/transacoes.mjs)
+    if(tx && tx.extId){
+      const ap = Array.isArray(settings.houses.apagadas) ? settings.houses.apagadas : [];
+      settings.houses.apagadas = ap.concat([tx.id, String(tx.house||'') + '|' + String(tx.extId)]).slice(-500);
+    }
     persistSetting('houses'); renderBanca();
   }));
 
@@ -3222,9 +3228,9 @@ $('acc-new').addEventListener('click', () => openAccForm(null));
 $('acc-cancel').addEventListener('click', () => { $('acc-form').style.display = 'none'; accEditing = null; $('acc-status').textContent = ''; });
 $('acc-house').addEventListener('input', () => {
   if(accEditing) return;
-  // sugestão: Cloudbet e 4casters têm API oficial; Stake, Duel, Weiss, Betrebels, MyStake, 1win e Marathonbet vão pela extensão do Chrome; as outras, pelo robô
+  // sugestão: Cloudbet e 4casters têm API oficial; Stake, Duel, Weiss, Betrebels, MyStake e 1win vão pela extensão do Chrome; as outras, pelo robô
   const casa = $('acc-house').value;
-  $('acc-collector').value = /cloudbet|4\s*casters/i.test(casa) ? 'api' : /stake|duel|weiss|bet\s*rebels|marathon|1\s*win/i.test(casa) ? 'extensao' : 'robo';
+  $('acc-collector').value = /cloudbet|4\s*casters/i.test(casa) ? 'api' : /stake|duel|weiss|bet\s*rebels|1\s*win/i.test(casa) ? 'extensao' : 'robo';
   if(!$('acc-name').dataset.touched) $('acc-name').value = $('acc-house').value.trim() ? $('acc-house').value.trim() + ' principal' : '';
 });
 $('acc-name').addEventListener('input', () => { $('acc-name').dataset.touched = '1'; });

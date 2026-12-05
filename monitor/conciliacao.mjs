@@ -28,6 +28,10 @@
 //   duvidas: { extId: 1 },     em aberto que não apareciam quando uma diferença foi avisada: o retorno delas pode já
 //   talvez,                    estar no saldo avisado ou não. Quando liquidam, o retorno vai para "talvez" e a conta
 //                              aceita os dois jeitos (sem aviso dobrado: "sobrou" agora e "faltou" na leitura seguinte).
+//   fora: { turfe, cassino, outro }   quanto do "esperado" veio do que não vira ficha (ajustes da fase 6): apostas de
+//                              turfe (o leitor manda com semFicha: 'turfe') e movimentos do cassino e "outros" (prêmios,
+//                              gorjetas) lidos das páginas de transações (transacoes.mjs);
+//   movs: { id: hora },        movimentos já somados desde "em" (a mesma lista volta em toda leitura).
 // }
 import { FINAL, localDate, sameHouse, idFixo } from './comum.mjs';
 
@@ -61,12 +65,14 @@ const temAberta = (porId) => [...porId.values()].some((b) => b.status === 'pende
 /* ------------------------------------------------------------------
    Conta das apostas de uma leitura (sem ler nada)
    ------------------------------------------------------------------ */
-export function aplicar(conc, bets, { now, abertasCompletas } = {}) {
+export function aplicar(conc, bets, { now, abertasCompletas, movimentos = [] } = {}) {
   const c = Object.assign({}, conc, { abertas: Object.assign({}, conc.abertas || {}), duvidas: Object.assign({}, conc.duvidas || {}) });
   const feitas = new Set(conc.feitas || []);
+  const fora = Object.assign({}, conc.fora || {}), movs = Object.assign({}, conc.movs || {});
   let esperado = num(conc.esperado), ap = num(conc.ap), liq = num(conc.liq), talvez = num(conc.talvez);
   const porId = daMoeda(bets, c.moeda);
   for (const [k, b] of porId) {
+    const antes = esperado + talvez;
     const depois = num(b.placedAt) > num(c.em); // feita depois do ponto de partida (o saldo de partida não tinha essa stake)
     const fim = FINAL.has(b.status);
     const stake = num(b.stake);
@@ -90,11 +96,20 @@ export function aplicar(conc, bets, { now, abertasCompletas } = {}) {
       if (depois) { esperado -= stake; ap++; }
       c.abertas[k] = { s: stake, m: maximo(b), v: now, c: now };
     }
+    if (b.semFicha) fora[b.semFicha] = num(fora[b.semFicha]) + (esperado + talvez - antes);
+  }
+  // Cassino e "outros" (lidos das transações da casa): cada movimento depois do ponto de partida entra uma vez.
+  for (const m of movimentos || []) {
+    if (!m || !m.id || chaveMoeda(m.moeda) !== c.moeda || !(num(m.em) > num(c.em)) || movs[m.id] || !Number.isFinite(Number(m.valor))) continue;
+    esperado += num(m.valor);
+    movs[m.id] = num(m.em);
+    const t = m.tipo || 'outro';
+    fora[t] = num(fora[t]) + num(m.valor);
   }
   for (const [k, a] of Object.entries(c.abertas)) if (Math.max(num(a.v), num(a.c)) < now - ESQUECER_MS) delete c.abertas[k];
   for (const k of Object.keys(c.duvidas)) if (!c.abertas[k]) delete c.duvidas[k];
   if (abertasCompletas ?? temAberta(porId)) c.listaEm = now;
-  return Object.assign(c, { esperado, ap, liq, talvez, feitas: [...feitas] });
+  return Object.assign(c, { esperado, ap, liq, talvez, feitas: [...feitas], fora, movs });
 }
 
 // Quanto o saldo mudou a mais (positivo) ou a menos (negativo) do que as apostas explicam. O retorno das apostas em
@@ -119,7 +134,7 @@ export function incerteza(c, now) {
 // Novo ponto de partida: o saldo de agora. em = depois da última aposta lida (relógio da casa um pouco adiantado).
 function recomecar(c, saldo, now, bets) {
   const ultima = Math.max(now, ...[...daMoeda(bets, c.moeda).values()].map((b) => num(b.placedAt)));
-  return Object.assign({}, c, { saldo, em: ultima, esperado: 0, ap: 0, liq: 0, talvez: 0, feitas: [] });
+  return Object.assign({}, c, { saldo, em: ultima, esperado: 0, ap: 0, liq: 0, talvez: 0, feitas: [], fora: {}, movs: {} });
 }
 
 /* ------------------------------------------------------------------
@@ -157,7 +172,9 @@ async function registrados(c, { store, account, now }) {
     if (!t || !sameHouse(t.house, account.house)) continue;
     const d = String(t.date || '');
     if (!(d >= de && d <= ate)) continue;
-    const v = (num(t.amount) / num(c.taxa)) * (t.type === 'saq' ? -1 : 1);
+    // Lido da casa na mesma moeda (transacoes.mjs): o valor exato; senão, R$ pela cotação de agora.
+    const exato = t.orig && chaveMoeda(t.orig.currency) === c.moeda && num(t.orig.amount) > 0;
+    const v = (exato ? num(t.orig.amount) : num(t.amount) / num(c.taxa)) * (t.type === 'saq' ? -1 : 1);
     valor += v; n++;
     if (d > de) estrito += v;
   }
@@ -198,19 +215,25 @@ async function inicio({ bets, saldo, moeda, prevSeen, account, store, now, abert
 //   'sem-saldo' (só somou), 'inicio' (ponto de partida guardado), 'confere', 'explicada' (bateu com depósito/saque
 //   registrado no app), 'espera' (leitura incompleta: compara na próxima) ou 'diferenca' (vai para o Telegram).
 // Valores em resultado: moeda da casa; sobraBRL e sobraU = a diferença em R$ (cotação de agora) e em unidades.
-export async function conciliar({ conc, bets = [], balance = null, prevSeen = {}, account = {}, store, rate, now = Date.now(), abertasCompletas }) {
+// movimentos: cassino e "outros" lidos das transações da casa ([{ id, tipo, em, valor (efeito no saldo), moeda }]).
+// cassinoVisivel: esta leitura trouxe a lista do cassino da casa (senão o aviso diz que a diferença pode ser turfe ou
+// cassino). resultado.fora = quanto turfe/cassino/outros explicam ({ turfe, cassino, outro }, só os que têm valor).
+export async function conciliar({ conc, bets = [], balance = null, prevSeen = {}, account = {}, store, rate, now = Date.now(), abertasCompletas,
+  movimentos = [], cassinoVisivel = false }) {
   const saldo = balance && balance.amount !== null && balance.amount !== '' && Number.isFinite(Number(balance.amount)) ? Number(balance.amount) : null;
   const moedaSaldo = saldo !== null ? chaveMoeda(balance.currency || account.currency) : '';
   if (!conc || !conc.moeda || (saldo !== null && moedaSaldo !== conc.moeda)) {
     if (saldo === null) return { conc: conc || null, resultado: { estado: 'sem-saldo' } };
     return { conc: await inicio({ bets, saldo, moeda: moedaSaldo, prevSeen, account, store, now, abertasCompletas }), resultado: { estado: 'inicio' } };
   }
-  const c = aplicar(conc, bets, { now, abertasCompletas });
+  const c = aplicar(conc, bets, { now, abertasCompletas, movimentos });
   if (saldo === null) return { conc: c, resultado: { estado: 'sem-saldo' } };
 
   const dif = diferenca(c, saldo), D = dif.valor;
   const base = { moeda: String(balance.currency || account.currency || c.moeda).toUpperCase(), antes: num(c.saldo), depois: saldo,
-    desde: num(c.em), esperado: dif.esperado, ap: num(c.ap), liq: num(c.liq), diferenca: D };
+    desde: num(c.em), esperado: dif.esperado, ap: num(c.ap), liq: num(c.liq), diferenca: D, cassinoVisivel: !!cassinoVisivel };
+  const fora = Object.fromEntries(Object.entries(c.fora || {}).filter(([, v]) => Math.abs(num(v)) >= 1e-9));
+  if (Object.keys(fora).length) base.fora = fora;
   const fechar = (estado, extra = {}, duvidas = []) => {
     const novo = recomecar(c, saldo, now, bets);
     if (duvidas.length) novo.duvidas = Object.assign({}, novo.duvidas, Object.fromEntries(duvidas.map((k) => [k, 1])));

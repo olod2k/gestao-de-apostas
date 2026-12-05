@@ -159,6 +159,14 @@ export function openRestStore({ uid, idToken, fetchFn = globalThis.fetch, projec
         updateMask: { fieldPaths: ['accounts'] },
       }] });
     },
+    // Depósitos e saques lidos das casas (transacoes.mjs): grava na hora só o campo "txs" de settings/houses, mantendo o
+    // resto do documento (ex.: "apagadas", os lançamentos lidos da casa que o Lucas apagou no app).
+    async setHouseTxs(txs) {
+      await call('POST', `${root}:commit`, { writes: [{
+        update: { name: name('settings/houses'), fields: { txs: toValue(txs) } },
+        updateMask: { fieldPaths: ['txs'] },
+      }] });
+    },
 
     create(bet) { ops.push({ update: { name: name('bets/' + bet.id), fields: toFields(bet) } }); },
     // Campo que está na máscara mas não vem em "fields" é apagado (é assim que a API REST apaga campo).

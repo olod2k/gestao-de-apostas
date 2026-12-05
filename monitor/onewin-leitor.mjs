@@ -15,7 +15,7 @@
 //                 odd { cf, name (seleção), groupName }, oddGroup { name } (mercado), sport { name, slug }, tournament { name, isEsport } }
 // Saldo: GET https://1win.com/api/USER-SERVICE-API/api-v1-balances-get-activated → [{ currency, balance, amount }] (uma
 // linha por moeda; a conta do Lucas é em reais).
-// Cassino não vem nesse histórico (sportType "sport"); turfe é contado e ignorado.
+// Cassino não vem nesse histórico (sportType "sport"); turfe não vira ficha (semFicha: só a conferência do saldo usa).
 import { esporteMelbet } from './melbet-leitor.mjs';
 
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
@@ -77,10 +77,12 @@ export function converter(item) {
     sportRaw: nome(s.sport), sport: esporteMelbet(txt(s.sport && (s.sport.slug || s.sport.name))), competition: nome(s.tournament),
     odd: num(s.odd && s.odd.cf), inicio: ms(s.match && s.match.startAt),
   }));
-  if (pernas.some((l) => TURFE.test(l.sportRaw))) return { ignorar: 'turfe' };
+  const turfe = pernas.some((l) => TURFE.test(l.sportRaw));
   const stake = num(b.amount);
   const odd = num(b.cf) > 1 ? num(b.cf) : pernas.reduce((p, l) => p * (l.odd > 0 ? l.odd : 1), 1);
   const r = resultado({ status: b.status, stake, retorno: num(b.profitAmount), odd });
+  // Turfe não vira ficha: só o valor vai para a conferência do saldo.
+  if (turfe) return { extId: 'turfe-' + id, placedAt, odd, currency: txt(b.currencyCode).toUpperCase() || 'BRL', stake, payout: r.payout, status: r.status, semFicha: 'turfe' };
   const jogos = new Set(pernas.map((l) => l.jogo));
   const comum = (k) => { const v = new Set(pernas.map((l) => l[k]).filter(Boolean)); return v.size === 1 ? [...v][0] : ''; };
   // Data do jogo: o da aposta simples; na múltipla, o último jogo.
@@ -135,9 +137,9 @@ export function lerApostasOneWin(respostas) {
       if (k && vistos.has(k)) { if (!b.ignorar) porId.set(b.extId, b); continue; } // a mais recente vale
       if (k) vistos.add(k);
       if (b.ignorar) contar(b.ignorar);
-      else porId.set(b.extId, b);
+      else { if (b.semFicha) contar(b.semFicha); porId.set(b.extId, b); }
     }
   }
   const bets = [...porId.values()];
-  return { bets, lidas: bets.length + Object.values(ignoradas).reduce((s, v) => s + v, 0), ignoradas, saldos, maisPaginas };
+  return { bets, lidas: bets.filter((b) => !b.semFicha).length + Object.values(ignoradas).reduce((s, v) => s + v, 0), ignoradas, saldos, maisPaginas };
 }

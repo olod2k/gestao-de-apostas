@@ -307,7 +307,29 @@ test('mapBet (API v4) e nomes de mercado', () => {
   assert.equal(mapBet(Object.assign({}, base, { state: 'PENDING_ACCEPTANCE' })).skip, 'aguardando aceite');
   assert.equal(mapBet(set({ result: 'ALGO_NOVO' })).skip, 'status desconhecido');
   assert.equal(mapBet(Object.assign({}, base, { currency: 'PLAY_EUR' })).skip, 'dinheiro de teste');
-  assert.equal(mapBet(Object.assign({}, base, { betType: 'MULTIPLE', selection: undefined, selections: [{}, {}] })).skip, 'múltiplas');
+  assert.equal(mapBet(Object.assign({}, base, { betType: 'MULTIPLE', selection: undefined, selections: [{}, {}] })).skip, undefined, 'múltipla agora vira ficha');
+  assert.equal(mapBet(Object.assign({}, base, { betType: 'OUTRO_TIPO' })).skip, 'tipo desconhecido');
+  // Múltipla (5/dez/2026): ficha múltipla com os jogos no mercado e as pernas para o casamento
+  const jogos = new Map([['1', Object.assign({}, info, { startAt: Date.parse('2026-12-01T20:00:00Z') })],
+    ['2', Object.assign(eventInfo({ home: { name: 'Lakers' }, away: { name: 'Celtics' }, sport: { key: 'basketball' }, competition: { name: 'NBA' } }), { startAt: Date.parse('2026-12-02T01:00:00Z') })]]);
+  const multi = { betType: 'MULTIPLE', betId: 'mul1', currency: 'USDT', createTime: '2026-11-30T21:15:30Z', state: 'COMPLETED', result: 'WIN', price: '3.3', stake: '2', winLoss: '4.6',
+    selections: [{ eventId: '1', marketUrl: 'soccer.match_odds/home', price: '1.5', result: 'WIN' }, { eventId: '2', marketUrl: 'basketball.moneyline/away', price: '2.2', result: 'WIN' }] };
+  const mb = mapBet(multi, jogos);
+  assert.equal(mb.kind, 'multipla');
+  assert.equal(mb.event, 'Múltipla');
+  assert.equal(mb.market, 'Resultado final: Manchester City (Manchester City x Manchester United) + Vencedor: Celtics (Lakers x Celtics)');
+  assert.deepEqual(mb.legs, [{ event: 'Manchester City x Manchester United', market: 'Resultado final: Manchester City' }, { event: 'Lakers x Celtics', market: 'Vencedor: Celtics' }]);
+  assert.deepEqual([mb.status, mb.odd, mb.stake, mb.payout, mb.sport, mb.competition, mb.review], ['win', 3.3, 2, 6.6, '', '', undefined]);
+  assert.equal(mb.eventAt, Date.parse('2026-12-02T01:00:00Z'), 'data do último jogo');
+  const semUm = mapBet(multi, new Map([['1', info]]));
+  assert.deepEqual([semUm.review, semUm.eventAt], [true, undefined], 'jogo desconhecido: conferir e data da aposta');
+  // Criar aposta (mesmo jogo): simples com as seleções unidas
+  const sgp = mapBet(Object.assign({}, multi, { betType: 'SAME_GAME_PARLAY', selections: [{ eventId: '1', marketUrl: 'soccer.match_odds/home', price: '1.5' },
+    { eventId: '1', marketUrl: 'soccer.total_goals/over?total=2.5', price: '1.9' }] }), jogos);
+  assert.deepEqual([sgp.kind, sgp.event, sgp.market, sgp.competition], [undefined, 'Manchester City x Manchester United', 'Resultado final: Manchester City + Total de gols: Mais de 2,5', 'Premier League']);
+  // Cashout de múltipla (registro separado, sem odd): só atualiza a ficha que já existe
+  const com = mapBet({ betType: 'CASHOUT', betId: 'mul1', currency: 'USDT', createTime: multi.createTime, state: 'COMPLETED', result: 'CASHED_OUT', cashoutAmount: '3', selections: multi.selections });
+  assert.deepEqual([com.status, com.payout, com.onlyUpdate, com.kind], ['cashout', 3, true, 'multipla']);
   // sem o jogo: nome do mercado da casa quando vier, esporte pela URL e selo "conferir"
   const p = mapBet(Object.assign({}, base, { selection: { eventId: '9', marketUrl: 'american_football.player_props_receptions_player_ou_incl_ot/over?total=4.5', price: '1.652', marketName: 'Receptions', outcomeName: 'Over 4.5' } }));
   assert.deepEqual([p.market, p.sport, p.event, p.review], ['Receptions: Over 4.5', 'Futebol Americano', '', true]);

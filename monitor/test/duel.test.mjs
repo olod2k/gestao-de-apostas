@@ -77,7 +77,7 @@ test('leitor: múltipla, criar aposta no mesmo jogo, sistema, outright e turfe',
   assert.equal(converter(bet({ id: 'x1', type: '2/3', selections: [sel(), fla, sel({ id: 's4', event_id: 'ev4' })] })).review, true, 'sistema fica para conferir');
   const outright = converter(bet({ id: 'o1', selections: [sel({ desc: { type: 'outright', name: 'Brasileiro Serie A 2026', competitors: [], sport: { name: 'Soccer' }, tournament: { name: 'Brasileiro Serie A' } } })] }));
   assert.equal(outright.event, 'Brasileiro Serie A 2026');
-  assert.deepEqual(converter(bet({ id: 'h1', selections: [sel({ desc: Object.assign({}, sel().desc, { sport: { name: 'Horse Racing' } }) })] })), { ignorar: 'turfe' });
+  assert.deepEqual(converter(bet({ id: 'h1', selections: [sel({ desc: Object.assign({}, sel().desc, { sport: { name: 'Horse Racing' } }) })] })), { extId: 'turfe-h1', placedAt: 1795356000500, odd: 1.9, currency: 'USD', stake: 10, payout: 19, status: 'win', semFicha: 'turfe' }, 'turfe não vira ficha: só o valor, para o saldo');
   assert.equal(converter(bet({ id: 'i1', selections: [sel({ desc: Object.assign({}, sel().desc, { sport: { name: 'Ice Hockey' } }) })] })).sport, 'Hóquei no Gelo');
 });
 

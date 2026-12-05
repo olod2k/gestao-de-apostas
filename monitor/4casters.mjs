@@ -304,7 +304,8 @@ async function coletar(env, deps, { log, modo, avisos }) {
 
   const rate = deps.rate || makeRates(deps.fetch);
   const n = await runCollector({ key, account, bets: leitura.bets, balance, store, state, rate,
-    source: 'api', now: deps.now, extra: { desde: ate || prev.desde || null }, conciliar, abertasCompletas: true });
+    source: 'api', now: deps.now, extra: { desde: ate || prev.desde || null }, conciliar, abertasCompletas: true,
+    cassinoVisivel: true }); // exchange só de esportes: não tem cassino nem turfe
 
   const partes = [`${leitura.lidas} apostas lidas na casa`, `${n.novas} novas`, `${n.casadas} casadas com fichas existentes`, `${n.atualizadas} atualizadas`,
     `${n.conferir} para conferir`, `${n.adiadas} adiadas (sem cotação agora)`, `saldo ${n.saldo ? 'lido' : 'não lido'}`];

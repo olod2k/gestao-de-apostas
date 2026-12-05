@@ -315,7 +315,8 @@ test('extensão: só lê — sem rede, só nas páginas das casas, sem acesso a 
   assert.equal(m.optional_permissions, undefined);
   assert.equal(m.optional_host_permissions, undefined, 'a Melbet saiu: nenhum site escolhido à parte');
   const mystake = ['https://www.mystake.com/*', 'https://mystake.com/*'];
-  const aprender = ['https://www.marathonbet.com/*', 'https://marathonbet.com/*'];
+  const casas = ['https://stake.com/*', 'https://duel.com/*', 'https://weiss.bet/*', 'https://www.betrebels.com/*', 'https://betrebels.com/*',
+    'https://www.mystake.com/*', 'https://mystake.com/*', 'https://1win.com/*', 'https://www.1win.com/*', 'https://www.cloudbet.com/*'];
   assert.deepEqual(m.content_scripts.map((c) => [c.matches, c.js, c.world || 'ISOLATED', !!c.all_frames]), [
     [['https://stake.com/*my-bets/sports*'], ['leitor.js'], 'ISOLATED', false],
     [['https://stake.com/*'], ['stake-abriu.js'], 'ISOLATED', false], // só olha o endereço da aba
@@ -327,12 +328,14 @@ test('extensão: só lê — sem rede, só nas páginas das casas, sem acesso a 
     [mystake, ['mystake.js'], 'ISOLATED', false], // só a janela principal fala com a extensão
     [['https://1win.com/*', 'https://www.1win.com/*'], ['onewin-pagina.js'], 'MAIN', false],
     [['https://1win.com/*', 'https://www.1win.com/*'], ['onewin.js'], 'ISOLATED', false],
-    [aprender, ['aprender-pagina.js'], 'MAIN', true],
-    [aprender, ['aprender.js'], 'ISOLATED', true],
+    [casas, ['transacoes-pagina.js'], 'MAIN', false], // depósitos, saques e cassino (só na leitura pedida)
+    [casas, ['transacoes.js'], 'ISOLATED', false],
   ]);
+  assert.ok(!m.content_scripts.some((c) => c.matches.some((u) => /marathonbet/.test(u))), 'a Marathonbet saiu (2.5.0)');
+  assert.ok(!fs.existsSync(path.join(EXT, 'aprender.js')) && !fs.existsSync(path.join(EXT, 'aprender-pagina.js')));
   assert.match(m.content_security_policy.extension_pages, /connect-src 'none'/, 'fundo e janela não podem abrir conexão nenhuma');
   const semComentario = (f) => lerExt(f).replace(/\/\/.*$/gm, '');
-  const LEITORES = ['leitor.js', 'stake-abriu.js', 'duel.js', 'weiss.js', 'mystake.js', 'onewin.js', 'aprender.js'];
+  const LEITORES = ['leitor.js', 'stake-abriu.js', 'duel.js', 'weiss.js', 'mystake.js', 'onewin.js', 'transacoes.js'];
   for (const f of [...LEITORES, 'fundo.js', 'popup.js']) {
     assert.doesNotMatch(semComentario(f), /\bfetch\s*\(|XMLHttpRequest|WebSocket|sendBeacon|EventSource|\beval\s*\(|new Function|innerHTML|insertAdjacentHTML|document\.write|importScripts|chrome\.(debugger|cookies|webRequest|history|downloads)|executeScript|insertCSS|\.submit\s*\(|dispatchEvent/,
       `${f} não pode pedir nada à internet nem mexer na página`);
@@ -341,7 +344,17 @@ test('extensão: só lê — sem rede, só nas páginas das casas, sem acesso a 
   for (const f of [...LEITORES, 'popup.js']) assert.doesNotMatch(semComentario(f), /chrome\.scripting/, f);
   assert.deepEqual([...new Set(semComentario('fundo.js').match(/chrome\.scripting\.\w+/g))].sort(),
     ['chrome.scripting.getRegisteredContentScripts', 'chrome.scripting.unregisterContentScripts']);
-  for (const f of ['leitor.js', 'stake-abriu.js', 'fundo.js', 'popup.js', 'onewin.js', 'aprender.js']) assert.doesNotMatch(semComentario(f), /\.click\s*\(/, `${f} não clica em nada`);
+  for (const f of ['leitor.js', 'stake-abriu.js', 'fundo.js', 'popup.js', 'onewin.js']) assert.doesNotMatch(semComentario(f), /\.click\s*\(/, `${f} não clica em nada`);
+  // Transações: só na página que a extensão abriu (ler-transacoes); cliques só na aba de pagamentos da Betrebels e no
+  // perfil → "Transaction history" da 1win
+  const t = semComentario('transacoes.js');
+  assert.match(t, /if \(window\.top !== window \|\| !\/ler-transacoes\/\.test\(location\.href\)\) return;/);
+  assert.match(semComentario('transacoes-pagina.js'), /if \(!\/ler-transacoes\/\.test\(location\.href\)\) return;/);
+  assert.deepEqual(t.match(/\.click\s*\(/g), ['.click(', '.click(', '.click(']);
+  assert.match(t, /aba\.click\(\)/);
+  assert.match(t, /perfil\.click\(\)/);
+  assert.match(t, /item\.click\(\)/);
+  assert.match(t, /PESSOAL = \/\^\(wallet\|walletAddress\|address\|txReference/, 'tira carteira e cadastro antes de mandar');
   // o vigia da Stake não lê a página: só o endereço da aba
   assert.doesNotMatch(semComentario('stake-abriu.js'), /document\.|querySelector|textContent|innerText|MutationObserver|postMessage/);
   // Duel: um único clique, no filtro "All" da lista de apostas, só na leitura pedida (endereço com #ler-apostas)
@@ -362,7 +375,7 @@ test('extensão: só lê — sem rede, só nas páginas das casas, sem acesso a 
   for (const f of LEITORES) assert.doesNotMatch(lerExt(f), /appendChild|\.remove\(|setAttribute|removeAttribute|\.value\s*=|textContent\s*=|innerHTML\s*=|outerHTML\s*=/, f);
   // as partes que rodam dentro da página só olham as respostas que a página recebeu: não pedem nada e devolvem à página
   // o pedido original
-  for (const f of ['duel-pagina.js', 'weiss-pagina.js', 'aprender-pagina.js']) {
+  for (const f of ['duel-pagina.js', 'weiss-pagina.js', 'transacoes-pagina.js']) {
     const pag = semComentario(f);
     assert.doesNotMatch(pag, /new\s+(window\.)?(XMLHttpRequest|Pedido)\b|\bfetch\s*\(|WebSocket|sendBeacon|EventSource|\beval\s*\(|new Function|innerHTML|document\.write|\.click\s*\(|\.send\s*\(|chrome\.|localStorage|sessionStorage|document\.cookie/, f);
     assert.match(pag, /Reflect\.apply\(fetchDaPagina, this, arguments\)/, f);
@@ -371,8 +384,6 @@ test('extensão: só lê — sem rede, só nas páginas das casas, sem acesso a 
   }
   // Melbet saiu (2.4.3): nenhum arquivo dela na extensão
   assert.ok(!fs.existsSync(path.join(EXT, 'melbet.js')) && !fs.existsSync(path.join(EXT, 'melbet-pagina.js')));
-  // aprendizado: tira campos de cadastro e de acesso antes de guardar
-  assert.match(semComentario('aprender.js'), /const SENSIVEL = \/token\|senha\|password/);
 });
 
 test('extensão: o ID fixo (chave do manifest) é o mesmo que o instalador autoriza', () => {

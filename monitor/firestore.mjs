@@ -48,6 +48,8 @@ export function openStore({ serviceAccount, uid }) {
       return out;
     },
     async balance(accountId) { const s = await user.collection('balances').doc(accountId).get(); return s.exists ? s.data() : null; },
+    // Depósitos e saques lidos das casas (transacoes.mjs): grava na hora só o campo "txs" de settings/houses.
+    async setHouseTxs(txs) { await user.collection('settings').doc('houses').set({ txs }, { mergeFields: ['txs'] }); },
 
     create(bet) { ops.push((b) => b.set(betsCol.doc(bet.id), bet)); },
     update(id, fields, remove = []) {

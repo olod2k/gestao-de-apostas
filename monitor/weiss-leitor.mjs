@@ -13,7 +13,7 @@
 //     createdDate: "2026-11-18T02:09:53.98Z", currency: "UST" (= USDT), eventName: "A vs. B" ou "Visitante @ Mandante",
 //     bonusPart, selectionsCount (null na simples) }
 // Status (pelos filtros da página): Aberto = 0, 3, 10, 17, 20; Ganhou = 1, 8, 21; Perdida = 2; Cashout = 4, 18.
-// Cassino nunca vem nessas respostas; turfe e galgos são contados e ignorados.
+// Cassino nunca vem nessas respostas; turfe e galgos não viram ficha (semFicha: só a conferência do saldo usa).
 import { sportLabel } from './cloudbet.mjs';
 import { msDe } from './comum.mjs';
 
@@ -88,11 +88,13 @@ export function converter(resumo, detalhe, nomes = {}) {
     odd: num(s.price),
     inicio: msDe(s.eventDate || s.startDate || s.eventStartDate),
   }));
-  if (pernas.some((l) => TURFE.test(l.sportKey))) return { ignorar: 'turfe' };
+  const turfe = pernas.some((l) => TURFE.test(l.sportKey));
   const stake = num(a.totalStake);
   const odd = num(a.totalOdds) > 1 ? num(a.totalOdds) : pernas.reduce((p, l) => p * (l.odd > 0 ? l.odd : 1), 1);
   const r = resultado({ status: a.status, stake, payout: num(a.totalWin), odd });
   if (r.desconhecido) return { ignorar: 'status desconhecido' };
+  // Turfe não vira ficha: só o valor vai para a conferência do saldo.
+  if (turfe) return { extId: 'turfe-' + id, placedAt, odd, currency: moeda(a.currency), stake, payout: r.payout, status: r.status, semFicha: 'turfe' };
 
   const jogos = new Set(pernas.map((l) => l.jogo || l.event));
   const comum = (k) => { const v = new Set(pernas.map((l) => l[k]).filter(Boolean)); return v.size === 1 ? [...v][0] : ''; };
@@ -147,8 +149,8 @@ export function lerApostasWeiss(respostas) {
   for (const id of new Set([...resumos.keys(), ...detalhes.keys()])) {
     const b = converter(resumos.get(id), detalhes.get(id), nomes);
     if (b.ignorar) ignoradas[b.ignorar] = (ignoradas[b.ignorar] || 0) + 1;
-    else bets.push(b);
+    else { if (b.semFicha) ignoradas[b.semFicha] = (ignoradas[b.semFicha] || 0) + 1; bets.push(b); }
   }
-  return { bets, lidas: bets.length + Object.values(ignoradas).reduce((s, v) => s + v, 0), maisPaginas, ignoradas, saldos: [],
-    semDetalhe: bets.filter((b) => !detalhes.has(b.extId)).map((b) => b.extId) };
+  return { bets, lidas: bets.filter((b) => !b.semFicha).length + Object.values(ignoradas).reduce((s, v) => s + v, 0), maisPaginas, ignoradas, saldos: [],
+    semDetalhe: bets.filter((b) => !b.semFicha && !detalhes.has(b.extId)).map((b) => b.extId) };
 }

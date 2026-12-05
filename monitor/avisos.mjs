@@ -245,6 +245,11 @@ export function blocoSaldo(r) {
     `Apostas explicam ${v(r.esperado)} (${plural(Number(r.ap) || 0, 'aposta feita', 'apostas feitas')}, ${plural(Number(r.liq) || 0, 'liquidada', 'liquidadas')})`,
   ];
   if (r.nRegistrados) linhas.push(`Já registrado no app no período (depósitos − saques): ${v(r.registrado)}`);
+  // Turfe, cassino e "outros" não viram ficha, mas entram na conta das apostas (ajustes da fase 6).
+  const fora = r.fora || {};
+  const NOMES = { turfe: 'turfe', cassino: 'cassino', outro: 'prêmios/outros' };
+  const partesFora = Object.entries(fora).filter(([, x]) => Math.abs(Number(x) || 0) >= 0.005).map(([k, x]) => `${NOMES[k] || k} ${v(x)}`);
+  if (partesFora.length) linhas.push(`Fora das fichas (já na conta acima): ${partesFora.join(', ')}`);
   const ate = r.maxAberto != null ? ` (até ${moedaS(r.maxAberto, cur)})` : '';
   if (r.forcado) {
     linhas.push(`⏳ Há mais de 7 dias a conta não fecha` + (r.emAberto && sobrou
@@ -255,12 +260,29 @@ export function blocoSaldo(r) {
   }
   linhas.push(sobrou
     ? 'Foi depósito, bônus, cashout parcial ou prêmio de aposta que não está no app? Se foi depósito, registre em Banca e dados → Saldo por casa.'
-    : 'Foi saque, ou aposta que ficou fora do app (ex.: múltipla ou turfe, que o coletor não registra)? Se foi saque, registre em Banca e dados → Saldo por casa.');
+    : 'Foi saque ou aposta que ficou fora do app? Se foi saque, registre em Banca e dados → Saldo por casa.');
+  // A casa não mostrou turfe/cassino para a leitura: pode ser isso (o Lucas joga só esportes, mas fica o aviso).
+  if (!r.cassinoVisivel) linhas.push('Pode ser também turfe ou cassino: esta casa não mostra isso para a leitura.');
   return linhas.join('\n');
 }
 
+// Depósitos e saques lidos da casa e registrados em Saldo por casa (transacoes.mjs).
+export function linhasTransacoes(novas) {
+  const lista = novas || [];
+  if (!lista.length) return [];
+  const linhas = lista.slice(0, MAX_EVENTOS).map((t) => {
+    const fora = t.orig && t.orig.currency && t.orig.currency !== 'BRL' ? ` (${moedaS(t.orig.amount, t.orig.currency)})` : '';
+    const d = String(t.date || '');
+    return `${t.type === 'saq' ? '📤 Saque' : '📥 Depósito'} de ${brl(t.amount)}${fora} em ${d.slice(8, 10)}/${d.slice(5, 7)}`;
+  });
+  if (lista.length > MAX_EVENTOS) linhas.push(`… e mais ${lista.length - MAX_EVENTOS}.`);
+  linhas.push('Registrado em Banca e dados → Saldo por casa (se estiver errado, apague lá: não volta).');
+  return linhas;
+}
+export const blocoTransacoes = (conta, novas) => `💵 <b>${esc(conta)}</b>: lido da casa\n` + linhasTransacoes(novas).join('\n');
+
 // resumo = resumoCasa() pronto (vai no lugar do nome da conta, no começo da mensagem). saldo = blocoSaldo() pronto.
-export function coletaMessage({ conta, resumo = '', eventos = [], primeira = false, n = {}, banks = makeBanks(null), limites = [], hoje = [], saldo = '' }) {
+export function coletaMessage({ conta, resumo = '', eventos = [], primeira = false, n = {}, banks = makeBanks(null), limites = [], hoje = [], saldo = '', transacoes = [] }) {
   const head = resumo || `<b>${esc(conta)}</b>`;
   if (primeira) {
     const contas = `${plural(n.novas || 0, 'ficha nova', 'fichas novas')}, ` +
@@ -270,6 +292,7 @@ export function coletaMessage({ conta, resumo = '', eventos = [], primeira = fal
   const blocos = eventos.slice(0, MAX_EVENTOS).map((e) => blocoEvento(e, banks));
   if (eventos.length > MAX_EVENTOS) blocos.push(`… e mais ${eventos.length - MAX_EVENTOS}. Veja no app.`);
   if (limites.length) blocos.push(limites.join('\n'));
+  if (transacoes && transacoes.length) blocos.push(linhasTransacoes(transacoes).join('\n'));
   if (saldo) blocos.push(saldo);
   if (!blocos.length) return null;
   if (hoje.length) blocos.push(hoje.join('\n'));
@@ -280,14 +303,16 @@ export function coletaMessage({ conta, resumo = '', eventos = [], primeira = fal
 // só quando há o que avisar; grava monitor/state.limites quando um stop é atingido.
 // account, lidas e rate (opcionais) montam o resumo da casa no começo; sem account, a mensagem começa só com o nome da conta.
 // Diferença no saldo (fase 6): vai mesmo sem aposta nova nesta leitura, e aí sem ler limites, banca nem fichas.
-export async function avisosDaColeta({ store, conta, account = null, lidas, rate = null, n, primeira, state, now = Date.now() }) {
+// transacoes = depósitos/saques lidos da casa e registrados nesta leitura (transacoes.mjs).
+export async function avisosDaColeta({ store, conta, account = null, lidas, rate = null, n, primeira, state, now = Date.now(), transacoes = [] }) {
   const eventos = (n && n.eventos) || [];
   const saldo = blocoSaldo(n && n.conciliacao);
-  if (!primeira && !eventos.length && !saldo) return null;
+  transacoes = transacoes || [];
+  if (!primeira && !eventos.length && !saldo && !transacoes.length) return null;
   const resumo = account ? resumoCasa({ conta, casa: account.house || '', lidas: lidas ?? (n && n.lidas) ?? 0, n: n || {},
     saldo: await saldoTexto({ store, account, n: n || {}, rate, now }) }) : '';
   if (primeira) return coletaMessage({ conta, resumo, primeira, n });
-  if (!eventos.length) return coletaMessage({ conta, resumo, saldo });
+  if (!eventos.length) return coletaMessage({ conta, resumo, saldo, transacoes });
   const [limits, banksDoc] = await Promise.all([store.setting('limits'), store.setting('banks')]);
   const banks = makeBanks(banksDoc);
   const today = localDate(now);
@@ -306,7 +331,7 @@ export async function avisosDaColeta({ store, conta, account = null, lidas, rate
     store.saveState('limites', Object.assign({}, sent, marks));
     await store.commit();
   }
-  return coletaMessage({ conta, resumo, eventos, banks, limites: linhas, hoje: hojeLinhas({ eventos, banks, weekBets, today }), saldo });
+  return coletaMessage({ conta, resumo, eventos, banks, limites: linhas, hoje: hojeLinhas({ eventos, banks, weekBets, today }), saldo, transacoes });
 }
 
 /* ------------------------------------------------------------------

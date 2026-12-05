@@ -2,97 +2,184 @@
   "manifest_version": 3,
   "name": "Gestão de Apostas - Leitor de apostas",
   "short_name": "Leitor de apostas",
-  "version": "2.4.3",
-  "description": "Lê suas apostas esportivas (Stake, Duel, Weiss, Betrebels, MyStake, 1win) quando você pede e manda para o app Gestão de Apostas. Só lê: não faz pedidos às casas.",
+  "version": "2.5.0",
+  "description": "Lê suas apostas esportivas, depósitos e saques (Stake, Duel, Weiss, Betrebels, MyStake, 1win; Cloudbet só depósitos e saques) quando você pede e manda para o app Gestão de Apostas. Só lê: não faz pedidos às casas.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA9mIDrN7b81YAfGavZ4ymNhr2X50E3sbWCIPgQAlFDAu+wFhGvA7Z8Q/IeNODBCtXUUcbms191DQ4IK2531nY2faK0ggpefaqbG0VYqKZHpjeyY6lCNuWwLhegtDcnXBpVdgoyST9CRhcU7Lz0ZchFFNjnR9XTpGoDbxGd9xckMzq8XL8GVE0iCO7lyNqpxJfL/kEX+WomFhaw8JtomJyb7w6jR++PiCCQpuXtv62Cc2CqSzri/3Dnhrz05WNXsQplygBpsxC1IxzvQZi80SP1DGfTR1byu5gOUxPq/7uWs3SjGOvkAhURIwT1q0EobSd3d5B3/M+XRKoVfnjXLTWjQIDAQAB",
   "minimum_chrome_version": "116",
-  "permissions": ["alarms", "nativeMessaging", "scripting", "storage"],
+  "permissions": [
+    "alarms",
+    "nativeMessaging",
+    "scripting",
+    "storage"
+  ],
   "content_scripts": [
     {
-      "matches": ["https://stake.com/*my-bets/sports*"],
-      "js": ["leitor.js"],
+      "matches": [
+        "https://stake.com/*my-bets/sports*"
+      ],
+      "js": [
+        "leitor.js"
+      ],
       "run_at": "document_start",
       "all_frames": false
     },
     {
-      "matches": ["https://stake.com/*"],
-      "js": ["stake-abriu.js"],
+      "matches": [
+        "https://stake.com/*"
+      ],
+      "js": [
+        "stake-abriu.js"
+      ],
       "run_at": "document_idle",
       "all_frames": false
     },
     {
-      "matches": ["https://duel.com/*"],
-      "js": ["duel-pagina.js"],
+      "matches": [
+        "https://duel.com/*"
+      ],
+      "js": [
+        "duel-pagina.js"
+      ],
       "run_at": "document_start",
       "world": "MAIN",
       "all_frames": false
     },
     {
-      "matches": ["https://duel.com/*"],
-      "js": ["duel.js"],
+      "matches": [
+        "https://duel.com/*"
+      ],
+      "js": [
+        "duel.js"
+      ],
       "run_at": "document_start",
       "all_frames": false
     },
     {
-      "matches": ["https://weiss.bet/*", "https://www.betrebels.com/*", "https://betrebels.com/*"],
-      "js": ["weiss-pagina.js"],
+      "matches": [
+        "https://weiss.bet/*",
+        "https://www.betrebels.com/*",
+        "https://betrebels.com/*"
+      ],
+      "js": [
+        "weiss-pagina.js"
+      ],
       "run_at": "document_start",
       "world": "MAIN",
       "all_frames": false
     },
     {
-      "matches": ["https://weiss.bet/*", "https://www.betrebels.com/*", "https://betrebels.com/*"],
-      "js": ["weiss.js"],
+      "matches": [
+        "https://weiss.bet/*",
+        "https://www.betrebels.com/*",
+        "https://betrebels.com/*"
+      ],
+      "js": [
+        "weiss.js"
+      ],
       "run_at": "document_start",
       "all_frames": false
     },
     {
-      "matches": ["https://www.mystake.com/*", "https://mystake.com/*"],
-      "js": ["mystake-pagina.js"],
+      "matches": [
+        "https://www.mystake.com/*",
+        "https://mystake.com/*"
+      ],
+      "js": [
+        "mystake-pagina.js"
+      ],
       "run_at": "document_start",
       "world": "MAIN",
       "all_frames": true
     },
     {
-      "matches": ["https://www.mystake.com/*", "https://mystake.com/*"],
-      "js": ["mystake.js"],
+      "matches": [
+        "https://www.mystake.com/*",
+        "https://mystake.com/*"
+      ],
+      "js": [
+        "mystake.js"
+      ],
       "run_at": "document_start",
       "all_frames": false
     },
     {
-      "matches": ["https://1win.com/*", "https://www.1win.com/*"],
-      "js": ["onewin-pagina.js"],
+      "matches": [
+        "https://1win.com/*",
+        "https://www.1win.com/*"
+      ],
+      "js": [
+        "onewin-pagina.js"
+      ],
       "run_at": "document_start",
       "world": "MAIN",
       "all_frames": false
     },
     {
-      "matches": ["https://1win.com/*", "https://www.1win.com/*"],
-      "js": ["onewin.js"],
+      "matches": [
+        "https://1win.com/*",
+        "https://www.1win.com/*"
+      ],
+      "js": [
+        "onewin.js"
+      ],
       "run_at": "document_start",
       "all_frames": false
     },
     {
-      "matches": ["https://www.marathonbet.com/*", "https://marathonbet.com/*"],
-      "js": ["aprender-pagina.js"],
+      "matches": [
+        "https://stake.com/*",
+        "https://duel.com/*",
+        "https://weiss.bet/*",
+        "https://www.betrebels.com/*",
+        "https://betrebels.com/*",
+        "https://www.mystake.com/*",
+        "https://mystake.com/*",
+        "https://1win.com/*",
+        "https://www.1win.com/*",
+        "https://www.cloudbet.com/*"
+      ],
+      "js": [
+        "transacoes-pagina.js"
+      ],
       "run_at": "document_start",
       "world": "MAIN",
-      "all_frames": true
+      "all_frames": false
     },
     {
-      "matches": ["https://www.marathonbet.com/*", "https://marathonbet.com/*"],
-      "js": ["aprender.js"],
+      "matches": [
+        "https://stake.com/*",
+        "https://duel.com/*",
+        "https://weiss.bet/*",
+        "https://www.betrebels.com/*",
+        "https://betrebels.com/*",
+        "https://www.mystake.com/*",
+        "https://mystake.com/*",
+        "https://1win.com/*",
+        "https://www.1win.com/*",
+        "https://www.cloudbet.com/*"
+      ],
+      "js": [
+        "transacoes.js"
+      ],
       "run_at": "document_start",
-      "all_frames": true
+      "all_frames": false
     }
   ],
-  "background": { "service_worker": "fundo.js" },
+  "background": {
+    "service_worker": "fundo.js"
+  },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Ler minhas apostas (Stake, Duel, Weiss, Betrebels, MyStake, 1win)",
-    "default_icon": { "32": "icone-32.png", "192": "icone-192.png" }
+    "default_title": "Ler minhas apostas (Stake, Duel, Weiss, Betrebels, MyStake, 1win) e depósitos/saques (também Cloudbet)",
+    "default_icon": {
+      "32": "icone-32.png",
+      "192": "icone-192.png"
+    }
   },
-  "icons": { "32": "icone-32.png", "192": "icone-192.png" },
+  "icons": {
+    "32": "icone-32.png",
+    "192": "icone-192.png"
+  },
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'"
   }

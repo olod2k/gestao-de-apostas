@@ -284,9 +284,10 @@ export async function receberApostas(msg, env = process.env, deps = {}) {
     // Conciliação de saldo (fase 6): entre esta leitura e a anterior da mesma conta. leitura.abertas = a página mostrou a
     // lista das apostas em aberto (Stake: "Minhas apostas" em aberto, não as encerradas; Duel: filtro All/Open). As outras
     // abrem numa lista que traz as apostas novas (Weiss/Betrebels: lembram a aba "Aberto", a última que a extensão clica;
-    // Melbet: o período até hoje; MyStake e 1win: todas), então valem como completas.
+    // Melbet: o período até hoje; MyStake e 1win: todas), então valem como completas — se trouxeram alguma aposta (página
+    // que chegou vazia pode ser a lista ainda carregando: MyStake, 5/dez/2026).
     const n = await runCollector({ key, account, bets: leitura.bets, balance, store, state, rate,
-      source: 'extensao', duvida: 'mais-parecida', now: deps.now, conciliar, abertasCompletas: leitura.abertas ?? true,
+      source: 'extensao', duvida: 'mais-parecida', now: deps.now, conciliar, abertasCompletas: leitura.abertas ?? (leitura.lidas > 0),
       movimentos: movs.fora, cassinoVisivel: movs.cassino });
 
     const resp = { ok: true, ensaio, primeira: !state[key], lidas: leitura.lidas, novas: n.novas, casadas: n.casadas, atualizadas: n.atualizadas,

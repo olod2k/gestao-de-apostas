@@ -166,6 +166,27 @@ test('só a página das encerradas e uma aposta nova em aberto que ela não most
   assert.equal(r.estado, 'confere');
 });
 
+test('aposta feita segundos antes de uma leitura que ainda não a mostrava (MyStake, 5/dez/2026): sem aviso falso', async () => {
+  // Saldo 197,71; às 10h34 o Lucas faz uma múltipla de 37,50 e, 7 s depois, a leitura chega com a lista vazia.
+  let r = await passo(null, [], 197.71, T, { abertas: true });
+  r = await passo(r.conc, [], 160.21, T + 20 * MIN, { abertas: false });
+  assert.equal(r.estado, 'espera', 'faltou, mas a lista das em aberto não veio: espera em vez de acusar saque');
+  // Se a conta já tinha recomeçado com 160,21 (aviso dado), o cashout de 50,63 dessa aposta e uma nova de 37,50 não
+  // viram "sobrou": a stake já estava fora do saldo de partida e o retorno pode ter entrado antes ou depois.
+  const feita = aposta({ extId: 'm1', placedAt: T + 20 * MIN - 7000, stake: 37.5, odd: 3.1185, status: 'cashout', payout: 50.63 });
+  const nova = aposta({ extId: 'm2', placedAt: T + 6 * H, stake: 37.5, odd: 3.79 });
+  const recomecada = Object.assign({}, r.conc, { saldo: 160.21, em: T + 20 * MIN, desde: T, esperado: 0, abertas: {}, feitas: [] });
+  r = await passo(recomecada, [feita, nova], 173.34, T + 8 * H, { abertas: true });
+  assert.equal(r.estado, 'confere');
+  // Na leitura seguinte a mesma lista não conta de novo (feitas atravessa o recomeço).
+  assert.ok(r.conc.feitas.includes('m1'));
+  r = await passo(r.conc, [feita, Object.assign({}, nova, { status: 'loss' })], 173.34, T + 9 * H, { abertas: true });
+  assert.equal(r.estado, 'confere');
+  // Aposta antiga (antes do ponto de partida anterior) que aparece liquidada não muda nada.
+  r = await passo(r.conc, [aposta({ extId: 'velha', placedAt: T - 3 * DIA, status: 'win', payout: 80 })], 173.34, T + 10 * H, { abertas: true });
+  assert.equal(r.estado, 'confere');
+});
+
 test('7 dias sem fechar a conta: avisa assim mesmo, dizendo o motivo', async () => {
   let r = await passo(null, [], 500, T, { abertas: false });
   r = await passo(r.conc, [], 400, T + 2 * DIA, { abertas: false });

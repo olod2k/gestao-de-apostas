@@ -22,7 +22,10 @@
 //   esperado, ap, liq,         quanto as apostas explicam desde "em" e quantas apostas feitas/liquidadas entraram nisso
 //   abertas: { extId: { s, m, v, c } }   em aberto: stake, retorno máximo (stake × odd; null = não sei), hora da
 //                                        última leitura que a mostrou em aberto (0 = nenhuma) e quando entrou na lista
-//   feitas: [extId],           feitas depois de "em" e já liquidadas (para não contar de novo)
+//   feitas: [extId],           já liquidadas e contadas (para não contar de novo; atravessa o recomeço, até 300)
+//   desde,                     "em" do ponto de partida anterior: aposta feita entre "desde" e "em" que nenhuma leitura
+//                              mostrou (a página ainda não tinha a aposta que o Lucas acabou de fazer) já tinha a stake
+//                              no saldo de partida; o retorno dela, quando aparecer liquidada, pode estar ou não ("talvez")
 //   listaEm,                   última leitura que mostrou a lista das apostas em aberto (as novas aparecem nela)
 //   tol, uv, taxa, tolEm,      meia unidade na moeda da casa, unidade da banca em R$, cotação e quando foi calculada
 //   duvidas: { extId: 1 },     em aberto que não apareciam quando uma diferença foi avisada: o retorno delas pode já
@@ -84,13 +87,16 @@ export function aplicar(conc, bets, { now, abertasCompletas, movimentos = [] } =
         if (c.duvidas[k]) { talvez += retorno(b); delete c.duvidas[k]; } else esperado += retorno(b);
         liq++;
         delete c.abertas[k];
-        if (depois) feitas.add(k);
+        feitas.add(k);
       } else c.abertas[k] = { s: stake, m: maximo(b), v: now, c: a.c || now };
     } else if (feitas.has(k)) {
       // já contada nesta conta
     } else if (fim) {
       // Feita e liquidada depois do ponto de partida. (Feita antes e já liquidada: o saldo de partida já tinha o retorno.)
       if (depois) { esperado += retorno(b) - stake; ap++; liq++; feitas.add(k); }
+      // Feita pouco antes do ponto de partida e que nenhuma leitura mostrou (MyStake, 5/dez/2026: aposta feita 7 s antes
+      // da leitura): a stake já tinha saído do saldo de partida; o retorno pode ter entrado antes ou depois.
+      else if (num(c.desde) > 0 && num(b.placedAt) > num(c.desde)) { talvez += retorno(b); liq++; feitas.add(k); }
     } else {
       // Em aberto que a conta ainda não conhecia: a stake sai do saldo, se foi feita depois do ponto de partida.
       if (depois) { esperado -= stake; ap++; }
@@ -134,7 +140,8 @@ export function incerteza(c, now) {
 // Novo ponto de partida: o saldo de agora. em = depois da última aposta lida (relógio da casa um pouco adiantado).
 function recomecar(c, saldo, now, bets) {
   const ultima = Math.max(now, ...[...daMoeda(bets, c.moeda).values()].map((b) => num(b.placedAt)));
-  return Object.assign({}, c, { saldo, em: ultima, esperado: 0, ap: 0, liq: 0, talvez: 0, feitas: [], fora: {}, movs: {} });
+  return Object.assign({}, c, { saldo, em: ultima, desde: num(c.em), esperado: 0, ap: 0, liq: 0, talvez: 0,
+    feitas: (c.feitas || []).slice(-300), fora: {}, movs: {} });
 }
 
 /* ------------------------------------------------------------------

@@ -25,6 +25,7 @@ import { signIn, openRestStore } from './firestore-rest.mjs';
 import { openAvisos, avisosDaColeta } from './avisos.mjs';
 import { sportLabel, describe as descreverComum, isGrave as graveComum } from './cloudbet.mjs';
 import { contaNova, soLeitura, linhasDoPlano } from './leitura.mjs';
+import { conciliar, textoConciliacao } from './conciliacao.mjs';
 
 export const CASA = '4casters';
 const BASE = 'https://api.4casters.io';
@@ -303,11 +304,12 @@ async function coletar(env, deps, { log, modo, avisos }) {
 
   const rate = deps.rate || makeRates(deps.fetch);
   const n = await runCollector({ key, account, bets: leitura.bets, balance, store, state, rate,
-    source: 'api', now: deps.now, extra: { desde: ate || prev.desde || null } });
+    source: 'api', now: deps.now, extra: { desde: ate || prev.desde || null }, conciliar, abertasCompletas: true });
 
   const partes = [`${leitura.lidas} apostas lidas na casa`, `${n.novas} novas`, `${n.casadas} casadas com fichas existentes`, `${n.atualizadas} atualizadas`,
     `${n.conferir} para conferir`, `${n.adiadas} adiadas (sem cotação agora)`, `saldo ${n.saldo ? 'lido' : 'não lido'}`];
   Object.entries(leitura.ignoradas).forEach(([k, v]) => partes.push(`${v} ignoradas (${k})`));
+  if (!ensaio && textoConciliacao(n.conciliacao)) partes.push(textoConciliacao(n.conciliacao));
   if (criar) partes.push(ensaio ? 'conta "4casters principal" criada ao confirmar' : 'conta criada em Contas monitoradas');
 
   if (ensaio) {

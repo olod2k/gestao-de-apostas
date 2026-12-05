@@ -239,13 +239,20 @@ export function cashoutCancelado(b) {
   return Object.assign({}, b, { status: 'void', payout: st });
 }
 const statusVisto = (b) => (b.marca != null && b.marca !== '' ? `${b.status}~${b.marca}` : b.status);
-export async function runCollector({ key, account, bets, balance, store, rate, state, source = 'api', duvida = 'nova', now = Date.now(), extra = null }) {
+// conciliar (fase 6, conciliacao.mjs): conferência do saldo da conta com as apostas desta leitura; os coletores passam a
+// função (o comum.mjs não importa o conciliacao.mjs, que usa funções daqui). abertasCompletas: esta leitura mostra a
+// lista das apostas em aberto (true nas APIs; nas casas da extensão, o leitor diz; sem nada, deduz pelas apostas).
+// O resultado vai em n.conciliacao e o resumo da conta fica no estado (state[key].conc). Falha na conferência nunca
+// para a leitura: o resumo anterior continua.
+export async function runCollector({ key, account, bets, balance, store, rate, state, source = 'api', duvida = 'nova', now = Date.now(), extra = null,
+  conciliar = null, abertasCompletas }) {
   // lidas e balance: para o resumo da casa no começo da mensagem do Telegram (avisos.mjs).
   const n = { lidas: (bets || []).length, novas: 0, casadas: 0, conferir: 0, atualizadas: 0, adiadas: 0, ignoradas: 0, mercados: 0, semMercado: 0, datas: 0,
     saldo: false, balance: null, eventos: [], datasJogo: {} };
   bets = (bets || []).map(cashoutCancelado);
   state = state || await store.state();
-  const seen = Object.assign({}, (state[key] && state[key].seen) || {});
+  const prevSeen = (state[key] && state[key].seen) || {};
+  const seen = Object.assign({}, prevSeen);
   // Fichas do coletor criadas sem mercado (Weiss: o mercado só chega quando a aposta é aberta na lista). Quando ele
   // aparecer numa leitura seguinte, entra na ficha, se ela ainda estiver sem mercado.
   const faltaMercado = Object.assign({}, (state[key] && state[key].faltaMercado) || {});
@@ -456,10 +463,22 @@ export async function runCollector({ key, account, bets, balance, store, rate, s
     n.balance = { amount: balance.amount, currency: balance.currency };
   }
 
+  // Conciliação de saldo (fase 6): só com as apostas desta leitura e o resumo do estado; não lê fichas.
+  let conc = (state[key] && state[key].conc) || null;
+  if (conciliar) {
+    try {
+      const r = await conciliar({ conc, bets, balance: balance && Number.isFinite(balance.amount) ? balance : null, prevSeen, account, store, rate, now, abertasCompletas });
+      conc = r.conc;
+      n.conciliacao = r.resultado;
+    } catch (e) {
+      n.conciliacao = { estado: 'erro' };
+    }
+  }
+
   n.semMercado = Object.keys(faltaMercado).length;
   // "at" também serve para o alerta de coletor parado (fase 3).
   store.saveState(key, Object.assign({}, extra || {}, { at: now, full: true, seen }, Object.keys(faltaMercado).length ? { faltaMercado } : {},
-    Object.keys(faltaData).length ? { faltaData } : {}));
+    Object.keys(faltaData).length ? { faltaData } : {}, conc ? { conc } : {}));
   await store.commit();
   return n;
 }

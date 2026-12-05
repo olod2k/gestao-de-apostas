@@ -120,12 +120,13 @@ export function converter(a, moedaPadrao = 'USD') {
 }
 
 // respostas: [{ url, corpo }] (o que a extensão copiou da página). corpo = texto JSON da BetBy.
-// Devolve { bets, lidas, total, ignoradas: { motivo: n }, saldos: [] }. total = quantas a casa diz ter no filtro (count).
+// Devolve { bets, lidas, total, ignoradas: { motivo: n }, saldos: [], abertas }. total = quantas a casa diz ter no filtro (count).
+// abertas = veio a lista "All" ou "Open" (as apostas novas em aberto aparecem nela; conciliação de saldo).
 export function lerApostasDuel(respostas) {
   const porId = new Map();
   const ignoradas = {};
   const vistos = new Set();
-  let total = 0;
+  let total = 0, abertas = false;
   const contar = (m) => { ignoradas[m] = (ignoradas[m] || 0) + 1; };
   for (const r of Array.isArray(respostas) ? respostas : []) {
     if (!r || typeof r !== 'object' || !/\/my_bets\/list/.test(String(r.url || ''))) continue;
@@ -134,6 +135,7 @@ export function lerApostasDuel(respostas) {
     if (!j || !Array.isArray(j.results)) continue;
     const padrao = moeda((/[?&]currency=([^&]*)/.exec(String(r.url)) || [])[1], 'USD');
     if (!/[?&]status=[a-z]/i.test(String(r.url))) total = Math.max(total, num(j.count)); // lista "All"
+    if (!/[?&]status=[a-z]/i.test(String(r.url)) || /[?&]status=open(&|$)/i.test(String(r.url))) abertas = true;
     for (const a of j.results) {
       const chave = txt(a && a.id);
       if (chave && vistos.has(chave)) {
@@ -149,5 +151,5 @@ export function lerApostasDuel(respostas) {
     }
   }
   const bets = [...porId.values()];
-  return { bets, lidas: bets.length + Object.values(ignoradas).reduce((s, v) => s + v, 0), total, ignoradas, saldos: [] };
+  return { bets, lidas: bets.length + Object.values(ignoradas).reduce((s, v) => s + v, 0), total, ignoradas, saldos: [], abertas };
 }

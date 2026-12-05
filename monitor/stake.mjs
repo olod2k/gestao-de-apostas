@@ -41,6 +41,7 @@ import { lerApostasOneWin } from './onewin-leitor.mjs';
 import { makeTelegram, describeTelegram, esc } from './avisos.mjs';
 import { arquivoDatas, guardarDatasJogos } from './datas.mjs';
 import { acharConta, contaNova, soLeitura, linhasDoPlano } from './leitura.mjs';
+import { conciliar, textoConciliacao } from './conciliacao.mjs';
 
 export const VERSAO = 6; // 6 = 1win; 5 = MyStake; 4 = Melbet, aviso de login caído, saldo do topo da página, data do jogo e aprendizado
 export const HOST = 'br.gestaoapostas.stake';
@@ -222,12 +223,17 @@ export async function receberApostas(msg, env = process.env, deps = {}) {
       if (cur === moeda || (dolar(cur) && dolar(moeda))) balance = { amount: Number(doTopo.valor), currency: cur };
     }
     const rate = deps.rate || makeRates(deps.fetch);
+    // Conciliação de saldo (fase 6): entre esta leitura e a anterior da mesma conta. leitura.abertas = a página mostrou a
+    // lista das apostas em aberto (Stake: "Minhas apostas" em aberto, não as encerradas; Duel: filtro All/Open). As outras
+    // abrem numa lista que traz as apostas novas (Weiss/Betrebels: lembram a aba "Aberto", a última que a extensão clica;
+    // Melbet: o período até hoje; MyStake e 1win: todas), então valem como completas.
     const n = await runCollector({ key, account, bets: leitura.bets, balance, store, state, rate,
-      source: 'extensao', duvida: 'mais-parecida', now: deps.now });
+      source: 'extensao', duvida: 'mais-parecida', now: deps.now, conciliar, abertasCompletas: leitura.abertas ?? true });
 
     const resp = { ok: true, ensaio, primeira: !state[key], lidas: leitura.lidas, novas: n.novas, casadas: n.casadas, atualizadas: n.atualizadas,
       conferir: n.conferir, adiadas: n.adiadas, ignoradas: leitura.ignoradas, saldo: n.saldo, maisAntigas };
     if (n.semMercado) resp.semMercado = n.semMercado;
+    if (!ensaio && n.conciliacao && n.conciliacao.estado !== 'sem-saldo') resp.conciliacao = n.conciliacao.estado;
     if (n.mercados) resp.mercados = n.mercados;
     if (criar) resp.contaNova = { name: account.name, currency: account.currency, banca: criar.banca, criada: !ensaio };
     const partes = [`${leitura.lidas} lidas`, `${n.novas} novas`, `${n.casadas} casadas com fichas existentes`, `${n.atualizadas} atualizadas`,
@@ -235,6 +241,7 @@ export async function receberApostas(msg, env = process.env, deps = {}) {
     Object.entries(leitura.ignoradas).forEach(([k, v]) => partes.push(`${v} ignoradas (${k})`));
     if (criar) partes.push(ensaio ? 'conta nova (criada ao confirmar)' : 'conta criada em Contas monitoradas');
     if (n.mercados) partes.push(`${n.mercados} com o mercado completado`);
+    if (!ensaio && textoConciliacao(n.conciliacao)) partes.push(textoConciliacao(n.conciliacao));
     log(`${ensaio ? 'SIMULAÇÃO (nada gravado). ' : ''}${c.nome}, ${paginas.length} ${paginas.length === 1 ? 'página' : 'páginas'}: ${partes.join(' · ')}.`);
     if (ensaio) { cache.salvar(); resp.plano = linhasDoPlano(plano, leitura.bets); return resp; }
     if (n.datas) resp.datas = n.datas;

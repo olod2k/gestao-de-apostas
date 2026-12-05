@@ -12,6 +12,7 @@ import { pathToFileURL } from 'node:url';
 import { runCollector, makeRates, splitEvent, FINAL, msDe, idFixo, localDate } from './comum.mjs';
 import { LoginError, FirestoreRestError, signIn, openRestStore } from './firestore-rest.mjs';
 import { openAvisos, avisosDaColeta } from './avisos.mjs';
+import { conciliar, textoConciliacao } from './conciliacao.mjs';
 
 const BASE = 'https://sports-api.cloudbet.com/pub';
 const LIMIT = 50;
@@ -365,7 +366,8 @@ async function collect(env, deps, { log, key, sa, uid, login, avisos }) {
   try { balance = await readBalance(client, account.currency); } catch (e) { log('Saldo não lido: ' + describe(e) + '.'); }
 
   const rate = deps.rate || makeRates(deps.fetch);
-  const n = await runCollector({ key: stateKey, account, bets, balance, store, state, rate, source: 'api', now: deps.now });
+  // A API mostra todas as apostas em aberto (pendentes antigas pelo betIds): a lista das em aberto está completa.
+  const n = await runCollector({ key: stateKey, account, bets, balance, store, state, rate, source: 'api', now: deps.now, conciliar, abertasCompletas: true });
   // No PC: datas dos jogos das fichas da Cloudbet, para a correção das fichas antigas (corrigir-datas.mjs).
   if (env.MONITOR_PASTA || env.LOCALAPPDATA) {
     const { arquivoDatas, guardarDatasJogos } = await import('./datas.mjs');
@@ -374,6 +376,7 @@ async function collect(env, deps, { log, key, sa, uid, login, avisos }) {
   const parts = [`${raw.length} lidas na casa`, `${n.novas} novas`, `${n.casadas} casadas com fichas existentes`, `${n.atualizadas} atualizadas`,
     `${n.conferir} para conferir`, `${n.adiadas} adiadas (sem cotação agora)`, `saldo ${n.saldo ? 'lido' : 'não lido'}`];
   Object.entries(skipped).forEach(([k, v]) => parts.push(`${v} ignoradas (${k})`));
+  if (textoConciliacao(n.conciliacao)) parts.push(textoConciliacao(n.conciliacao));
   log(`${prev.full ? '' : 'Primeira importação. '}Cloudbet: ${parts.join(' · ')}.`);
   if (unknown.size) log('Status que o coletor ainda não conhece: ' + [...unknown].join(', ') + '.');
 

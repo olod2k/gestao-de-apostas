@@ -194,6 +194,34 @@ Pedido do Lucas: as três com os mesmos cuidados das outras (só leitura, sem gu
 
 Toda leitura grava `balances/{conta}` quando o saldo muda: Cloudbet e 4casters pela API; Stake pelo `balances` da página; Melbet pela resposta do saldo; Duel (USDT), Weiss (moeda da conta) e Betrebels (reais) pelo número do topo da página (`saldo: {valor, moeda}` na mensagem). Moeda diferente da conta não entra (dólar e USDT valem o mesmo).
 
+### Conciliação de saldo (fase 6, 4/dez/2026)
+
+Pedido do Lucas: comparar a variação do saldo de cada conta com as apostas e avisar no Telegram quando sobrar diferença (depósito, saque ou aposta que ficou fora), em todas as casas, sem gastar a cota do Firebase. Ele joga só esportes (sem cassino), então qualquer diferença é depósito, saque, bônus/cashout parcial ou aposta que não entrou no app.
+
+- **A conta:** a cada leitura que traz o saldo, `saldo agora − saldo da leitura anterior` é comparado com o que as apostas explicam, **na moeda da casa** (sem cotação): a stake das apostas feitas no intervalo sai, o retorno das que liquidaram entra (devolvida = a stake de volta; cashout = o valor recebido). Cloudbet e 4casters comparam a cada 30 min; as casas da extensão, entre uma leitura pedida e a próxima. Leitura sem saldo também soma as apostas; a comparação vem na próxima com saldo.
+- **Aviso:** diferença maior que **meia unidade** da banca da conta (convertida pela cotação de agora nas contas em cripto). Vai junto com a mensagem da leitura (depois das apostas e dos limites) ou sozinha, se a leitura não trouxe mais nada:
+  ```
+  📥 Stake principal
+  1 aposta lida · 0 novas · 0 liquidadas · saldo R$ 1.312,50
+
+  💸 Saldo não bate: sobrou +R$ 500,00 (+50,00u)
+  Saldo em 03/12 às 18:15: R$ 812,50 → agora R$ 1.312,50 (+R$ 500,00)
+  Apostas explicam +R$ 0,00 (0 apostas feitas, 0 liquidadas)
+  Foi depósito, bônus, cashout parcial ou prêmio de aposta que não está no app? Se foi depósito, registre em Banca e dados → Saldo por casa.
+  ```
+  Faltou dinheiro: "Foi saque, ou aposta que ficou fora do app (ex.: múltipla ou turfe, que o coletor não registra)?". Fora de reais, a diferença vem também em R$ ("sobrou +US$ 2,00 (≈ +R$ 10,00, +1,00u)"). Depois do aviso, o saldo de agora vira o novo ponto de partida (a mesma diferença não volta).
+- **Depósitos e saques registrados no app** (Banca e dados → Saldo por casa, `settings/houses.txs`) da mesma casa, do dia do ponto de partida até hoje, descontam a diferença: se bater, não avisa; se sobrar, a mensagem mostra o que já estava registrado. O app guarda só a data (sem hora), então vale o jeito que deixa a diferença menor (com ou sem os do dia do ponto de partida).
+- **Leitura que não mostra tudo: espera em vez de alarme falso.** A conta continua somando desde o mesmo ponto de partida e compara na leitura seguinte quando:
+  - sobrou dinheiro e há apostas em aberto que esta leitura (e nenhuma dos últimos 15 min) não mostrou, cujo retorno (até stake × odd) pode explicar. Ex.: a Stake manda as em aberto e as encerradas em duas leituras; a primeira não mostra a aposta que acabou de dar green;
+  - faltou dinheiro e nenhuma leitura dos últimos 15 min mostrou a lista das em aberto (a aposta nova pode não ter aparecido). Ex.: só a página das encerradas da Stake. O leitor diz se a página trouxe essa lista (`abertas`: Stake = listas `active*`; Duel = filtro All/Open); nas outras casas a página abre numa lista que traz as apostas novas (Weiss/Betrebels lembram a aba "Aberto", a última que a extensão clica; Melbet, o período até hoje; MyStake e 1win, todas).
+  - **7 dias** sem fechar a conta: avisa assim mesmo, com o motivo ("as leituras não mostraram a lista das apostas em aberto" ou "N apostas em aberto não apareceram").
+  - Sobrou mais do que essas apostas poderiam pagar: avisa já, dizendo que parte pode ser o retorno delas ("1 aposta em aberto não apareceu nesta leitura; se já liquidou, o retorno (até R$ 20,00) é parte disso"). Elas ficam "em dúvida": quando liquidarem, o retorno vale dentro ou fora do saldo avisado (sem um "faltou" na leitura seguinte).
+  - Aposta em aberto que nenhuma leitura mostra há 14 dias sai da lista.
+- **Cota do Firestore:** a conta usa só as apostas que o coletor acabou de ler da casa (as mesmas que viram fichas) e um resumo guardado no estado da conta (`monitor/state.<casa>:<conta>.conc`): saldo e hora do ponto de partida, quanto as apostas explicam desde então, as apostas em aberto (stake e retorno máximo) e as já contadas. **Não lê ficha nenhuma.** Só quando sobra diferença lê `settings/banks` (meia unidade; guardada por 24 h) e `settings/houses`. Na primeira vez de cada conta, se o estado tinha apostas em aberto que a leitura não mostrou, lê só as fichas delas, pelo ID (ficha já com resultado = liquidada antes; sem ficha = stake desconhecida, que segura só a "sobra" até a aposta aparecer ou 7 dias).
+- **Ponto de partida:** a primeira leitura com saldo de cada conta depois da atualização só guarda o saldo (sem comparar). Conta que muda de moeda recomeça.
+- Código: `monitor/conciliacao.mjs` (`conciliar`, `aplicar`, `textoConciliacao`); `runCollector({ conciliar, abertasCompletas })` no `comum.mjs` (resultado em `n.conciliacao`; falha na conferência nunca para a leitura e mantém o resumo anterior); `blocoSaldo()` e `avisosDaColeta()` no `avisos.mjs`; `cloudbet.mjs`, `4casters.mjs` e `stake.mjs` passam a função. O registro do PC ganha só palavras ("saldo confere", "diferença no saldo", "conferência do saldo espera a próxima leitura"), nunca valores; a resposta do `stake.mjs` à extensão leva `conciliacao` (estado). A extensão não mudou.
+- Testes: `monitor/test/conciliacao.test.mjs` (aposta feita e liquidada confere sem ler nada; depósito; depósito/saque registrado; saque; leitura sem saldo; Stake em duas leituras com e sem depósito; só encerradas; 7 dias; exchange com ordem que cresce e conta em dólar; "$" = USDT; devolvida e cashout; primeira vez lendo só as fichas sumidas; leitores; mensagem; coletor e programa da extensão de ponta a ponta; ida e volta pela API REST).
+
 ### Robô agendado no PC (casas que aceitarem)
 
 - Programa em Node com Playwright, na pasta `robo/` do repositório. Um instalador cria a tarefa no Agendador de Tarefas do Windows: roda quando o PC liga e a cada 30 min enquanto ele estiver ligado. O Lucas não precisa abrir o Chrome nem os sites.
@@ -226,7 +254,7 @@ Todo coletor segue o mesmo contrato: recebe os dados da casa e devolve apostas n
 Com as apostas chegando sozinhas, o monitor faz três coisas:
 
 1. **Liquida sozinho.** Quando a casa liquida, o coletor troca `result` (win, loss, void, cashout e, quando a casa informa, halfwin/halfloss) e recalcula `profit` com a mesma regra do app (`calcProfit`). Isso cobre, de graça, o que a conferência por IA (`AI_CHECK_ON`) não faz no plano gratuito.
-2. **Confere o saldo de cada conta.** A cada leitura de saldo, a variação real (na moeda da casa) é comparada com a variação explicada pelas apostas liquidadas no período (`orig.stake` e `orig.payout`). Se sobrar diferença acima de meia unidade, sai um alerta de depósito, saque ou aposta sem ficha. Funciona igual em reais e em cripto, sem cotação.
+2. **Confere o saldo de cada conta (fase 6, feita em 4/dez/2026).** A cada leitura de saldo, a variação real (na moeda da casa) é comparada com a variação explicada pelas apostas feitas e liquidadas no período (stake e retorno na moeda da casa, os mesmos de `orig`). Se sobrar diferença acima de meia unidade, sai um alerta de depósito, saque ou aposta sem ficha. Funciona igual em reais e em cripto, sem cotação. Detalhes em "Conciliação de saldo (fase 6)".
 3. **Avisa no Telegram.** Bot próprio criado no @BotFather, só para mandar os avisos. O próprio coletor, no PC, manda logo depois de cada verificação: aposta nova registrada pelo coletor, green ou red, ficha para conferir, diferença de saldo, sessão caída. O resumo de um período (hoje, 7 dias, 30 dias ou tudo) sai quando o Lucas manda /historico ao bot, com o PC ligado (abaixo). Pelo GitHub sai só o aviso de robô parado há mais de 36 h, porque precisa funcionar com o PC desligado. Os limites que o app já tem (`settings/limits`: stopDay, stopWeek, maxStake) valem aqui também: aposta registrada pelo coletor que passa de um limite gera aviso.
 
 ## Histórico pelo Telegram (/historico, 3/dez/2026)
@@ -349,6 +377,7 @@ Sete fases e uma reserva, cada uma útil sozinha, indo da mais segura à mais tr
    - Extensão 2.4.0 (4/dez/2026): a janelinha diz que, depois da primeira leitura, cada leitura grava sozinha ("Gravado no app: …"); o Telegram começa cada mensagem de leitura pelo resumo da casa; o bot ganhou o /abertas. Programa do PC continua na versão 6 (a conversa com a extensão não mudou).
 6. **Conciliação de saldo.** Comparação da variação de saldo por conta, com alerta.
    - Pronto quando: um depósito não registrado gera alerta.
+   - Situação (4/dez/2026): feita para todas as casas (`monitor/conciliacao.mjs`, ver "Conciliação de saldo (fase 6)"), testada com casas e banco simulados (`monitor/test/conciliacao.test.mjs`). Nada a fazer fora do código (nenhuma chave, índice ou clique no console). Arquivos copiados para o PC no mesmo dia; o ponto de partida de cada conta é a primeira leitura com saldo depois disso (Cloudbet e 4casters sozinhas; nas casas da extensão, um "Ler todas as casas agora").
 7. **Menu Compartilhar.** `share_target` no manifest e no `sw.js`.
    - Pronto quando: compartilhar um print no Android abre a tela Nova já lendo o bilhete.
 8. **Reserva: acordar o PC da suspensão.** Só se a verificação ao ligar não bastar. Tarefa extra no Agendador com "Executar estando o usuário conectado ou não" e "Acordar o computador para executar esta tarefa", em horários fixos (por exemplo, 12h e 18h), e o PC volta a suspender ao terminar. Se o login do Windows for por PIN, o Agendador pede a senha da conta Microsoft.

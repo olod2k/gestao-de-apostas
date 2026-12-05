@@ -169,12 +169,15 @@ export function converter(tipo, bet, iid) {
 }
 
 // respostas: [{ sportBetList?, activeSportBets?, ..., balances? }] (o que a extensão mandou).
-// Devolve { bets, lidas, encerradas, ignoradas: { motivo: n }, saldos: [{ amount, currency }] }.
+// Devolve { bets, lidas, encerradas, ignoradas: { motivo: n }, saldos: [{ amount, currency }], abertas }.
+// abertas = a página trouxe a lista das apostas em aberto ("Minhas apostas" em aberto), mesmo vazia; só as encerradas = false
+// (conciliação de saldo: aposta nova em aberto não aparece nessa página).
 export function lerApostasStake(respostas) {
   const porId = new Map();
   const ignoradas = {};
   const saldos = [];
-  let encerradas = 0;
+  let encerradas = 0, abertas = false;
+  const LISTAS_ATIVAS = ['activeSportBets', 'activeSwishBetList', 'activeSportsbookXMultiBetList', 'activeRacingBets'];
   const contar = (m) => { ignoradas[m] = (ignoradas[m] || 0) + 1; };
   const vistos = new Set();
   const somar = (tipo, bet, iid, lista) => {
@@ -188,6 +191,7 @@ export function lerApostasStake(respostas) {
   };
   for (const r of Array.isArray(respostas) ? respostas : []) {
     if (!r || typeof r !== 'object') continue;
+    if (LISTAS_ATIVAS.some((k) => Array.isArray(r[k]))) abertas = true;
     for (const item of Array.isArray(r.sportBetList) ? r.sportBetList : []) {
       const bet = item && item.bet;
       somar(bet && bet.__typename, bet, item && item.iid, 'sportBetList');
@@ -202,5 +206,5 @@ export function lerApostasStake(respostas) {
     }
   }
   const bets = [...porId.values()];
-  return { bets, lidas: bets.length + Object.values(ignoradas).reduce((s, v) => s + v, 0), encerradas, ignoradas, saldos };
+  return { bets, lidas: bets.length + Object.values(ignoradas).reduce((s, v) => s + v, 0), encerradas, ignoradas, saldos, abertas };
 }

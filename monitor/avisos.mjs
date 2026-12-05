@@ -225,8 +225,42 @@ export async function saldoTexto({ store, account = null, n = {}, rate = null, n
   return t;
 }
 
-// resumo = resumoCasa() pronto (vai no lugar do nome da conta, no começo da mensagem).
-export function coletaMessage({ conta, resumo = '', eventos = [], primeira = false, n = {}, banks = makeBanks(null), limites = [], hoje = [] }) {
+// Diferença no saldo (fase 6, conciliacao.mjs): r = n.conciliacao com estado 'diferenca'; '' para os outros estados.
+//   💸 Saldo não bate: sobrou +R$ 500,00 (+50,00u)
+//   Saldo em 03/12 às 18:15: R$ 812,50 → agora R$ 1.312,50 (+R$ 500,00)
+//   Apostas explicam +R$ 0,00 (0 apostas feitas, 0 liquidadas)
+//   Foi depósito, …? Se foi depósito, registre em Banca e dados → Saldo por casa.
+// Valores na moeda da casa; fora de reais, a diferença também em R$ pela cotação de agora.
+export function blocoSaldo(r) {
+  if (!r || r.estado !== 'diferenca') return '';
+  const cur = String(r.moeda || 'BRL').toUpperCase();
+  const brl = cur === 'BRL';
+  const v = (x) => (Number(x) > 0 && Math.abs(Number(x)) >= 0.005 ? '+' : '') + moedaS(x, cur);
+  const sobra = Number(r.sobra) || 0, sobrou = sobra > 0;
+  const equivale = brl ? `(${uS(r.sobraU)})` : `(≈ ${brlS(r.sobraBRL)}, ${uS(r.sobraU)})`;
+  const d = dataHora(Number(r.desde) || 0);
+  const linhas = [
+    `💸 <b>Saldo não bate: ${sobrou ? 'sobrou' : 'faltou'} ${v(sobra)}</b> ${equivale}`,
+    `Saldo em ${d.data} às ${d.hora}: ${moedaS(r.antes, cur)} → agora ${moedaS(r.depois, cur)} (${v((Number(r.depois) || 0) - (Number(r.antes) || 0))})`,
+    `Apostas explicam ${v(r.esperado)} (${plural(Number(r.ap) || 0, 'aposta feita', 'apostas feitas')}, ${plural(Number(r.liq) || 0, 'liquidada', 'liquidadas')})`,
+  ];
+  if (r.nRegistrados) linhas.push(`Já registrado no app no período (depósitos − saques): ${v(r.registrado)}`);
+  const ate = r.maxAberto != null ? ` (até ${moedaS(r.maxAberto, cur)})` : '';
+  if (r.forcado) {
+    linhas.push(`⏳ Há mais de 7 dias a conta não fecha` + (r.emAberto && sobrou
+      ? `: ${plural(r.emAberto, 'aposta em aberto não apareceu', 'apostas em aberto não apareceram')} nas últimas leituras; se já liquidaram, o retorno delas${ate} é parte disso.`
+      : ': as leituras não mostraram a lista das apostas em aberto.'));
+  } else if (r.emAberto && sobrou) {
+    linhas.push(`${plural(r.emAberto, 'aposta em aberto não apareceu', 'apostas em aberto não apareceram')} nesta leitura; se já ${r.emAberto === 1 ? 'liquidou' : 'liquidaram'}, o retorno${ate} é parte disso.`);
+  }
+  linhas.push(sobrou
+    ? 'Foi depósito, bônus, cashout parcial ou prêmio de aposta que não está no app? Se foi depósito, registre em Banca e dados → Saldo por casa.'
+    : 'Foi saque, ou aposta que ficou fora do app (ex.: múltipla ou turfe, que o coletor não registra)? Se foi saque, registre em Banca e dados → Saldo por casa.');
+  return linhas.join('\n');
+}
+
+// resumo = resumoCasa() pronto (vai no lugar do nome da conta, no começo da mensagem). saldo = blocoSaldo() pronto.
+export function coletaMessage({ conta, resumo = '', eventos = [], primeira = false, n = {}, banks = makeBanks(null), limites = [], hoje = [], saldo = '' }) {
   const head = resumo || `<b>${esc(conta)}</b>`;
   if (primeira) {
     const contas = `${plural(n.novas || 0, 'ficha nova', 'fichas novas')}, ` +
@@ -236,6 +270,7 @@ export function coletaMessage({ conta, resumo = '', eventos = [], primeira = fal
   const blocos = eventos.slice(0, MAX_EVENTOS).map((e) => blocoEvento(e, banks));
   if (eventos.length > MAX_EVENTOS) blocos.push(`… e mais ${eventos.length - MAX_EVENTOS}. Veja no app.`);
   if (limites.length) blocos.push(limites.join('\n'));
+  if (saldo) blocos.push(saldo);
   if (!blocos.length) return null;
   if (hoje.length) blocos.push(hoje.join('\n'));
   return cut(head + '\n\n' + blocos.join('\n\n'));
@@ -244,12 +279,15 @@ export function coletaMessage({ conta, resumo = '', eventos = [], primeira = fal
 // Monta a mensagem de uma verificação (null = nada a avisar). Lê settings/limits, settings/banks e as fichas da semana
 // só quando há o que avisar; grava monitor/state.limites quando um stop é atingido.
 // account, lidas e rate (opcionais) montam o resumo da casa no começo; sem account, a mensagem começa só com o nome da conta.
+// Diferença no saldo (fase 6): vai mesmo sem aposta nova nesta leitura, e aí sem ler limites, banca nem fichas.
 export async function avisosDaColeta({ store, conta, account = null, lidas, rate = null, n, primeira, state, now = Date.now() }) {
   const eventos = (n && n.eventos) || [];
-  if (!primeira && !eventos.length) return null;
+  const saldo = blocoSaldo(n && n.conciliacao);
+  if (!primeira && !eventos.length && !saldo) return null;
   const resumo = account ? resumoCasa({ conta, casa: account.house || '', lidas: lidas ?? (n && n.lidas) ?? 0, n: n || {},
     saldo: await saldoTexto({ store, account, n: n || {}, rate, now }) }) : '';
   if (primeira) return coletaMessage({ conta, resumo, primeira, n });
+  if (!eventos.length) return coletaMessage({ conta, resumo, saldo });
   const [limits, banksDoc] = await Promise.all([store.setting('limits'), store.setting('banks')]);
   const banks = makeBanks(banksDoc);
   const today = localDate(now);
@@ -268,7 +306,7 @@ export async function avisosDaColeta({ store, conta, account = null, lidas, rate
     store.saveState('limites', Object.assign({}, sent, marks));
     await store.commit();
   }
-  return coletaMessage({ conta, resumo, eventos, banks, limites: linhas, hoje: hojeLinhas({ eventos, banks, weekBets, today }) });
+  return coletaMessage({ conta, resumo, eventos, banks, limites: linhas, hoje: hojeLinhas({ eventos, banks, weekBets, today }), saldo });
 }
 
 /* ------------------------------------------------------------------

@@ -22,6 +22,11 @@ const HOST = 'br.gestaoapostas.stake';
 const MAX_PENDENTES = 10;
 const RECARGA_STAKE_MIN = 2;  // Stake aberta pelo menu do site: recarrega a mesma página no máximo a cada 2 minutos
 const LIMITE_CASA_MIN = 1.5;  // tempo máximo de cada casa na leitura do botão; depois passa para a próxima
+// Página aberta pelo Lucas e deixada aberta: algumas casas pedem a lista de novo sozinhas (a 1win, a cada 10 s, para
+// atualizar o cash out). Cada envio ao PC gasta leituras e uma gravação no Firebase, então: a mesma lista de novo só
+// depois de 30 min, e no máximo um envio por casa a cada 2 min (o que chegar no meio espera e vai junto).
+const PAGINA_IGUAL_MIN = 30;
+const PAGINA_INTERVALO_MIN = 2;
 const sessao = chrome.storage.session;
 const local = chrome.storage.local;
 
@@ -172,7 +177,6 @@ async function enviar(casa, paginas, confirmar) {
 // - aba aberta por "Ler apostas mais antigas" (Stake);
 // - página que o próprio Lucas abriu.
 async function paginaLida(casa, msg, tabId) {
-  const c = CASAS[casa];
   const pagina = { pagina: String(msg.pagina || ''), respostas: Array.isArray(msg.respostas) ? msg.respostas : [] };
   if (msg.saldo && typeof msg.saldo === 'object' && Number.isFinite(Number(msg.saldo.valor))) {
     pagina.saldo = { valor: Number(msg.saldo.valor), moeda: String(msg.saldo.moeda || '').slice(0, 10) };
@@ -185,6 +189,66 @@ async function paginaLida(casa, msg, tabId) {
   const pedida = naLeitura || !!fluxo;
   // Página aberta pelo Lucas sem apostas (ex.: fora da conta): não muda nada nem acende o "!".
   if (!pedida && !pagina.respostas.length) return;
+  if (!pedida && !(await liberarPagina(casa, pagina, em))) return;
+  await enviarPagina(casa, pagina, msg, { tabId, naLeitura, leitura, fluxo, pedida, em });
+}
+
+// Página aberta pelo Lucas: decide se manda agora (true), se é repetida (descarta) ou se espera o intervalo (guarda e
+// marca um alarme). Uma decisão por vez, para duas respostas quase juntas não passarem as duas.
+let filaPagina = Promise.resolve();
+function liberarPagina(casa, pagina, em) {
+  const pronto = filaPagina.then(async () => {
+    const marca = assinatura(pagina);
+    const ke = chave('paginaEnviada', casa), kw = chave('paginaEspera', casa);
+    const s = await sessao.get([ke, kw]);
+    const ant = s[ke] || { em: 0, marcas: {} };
+    const marcas = Object.fromEntries(Object.entries(ant.marcas || {}).filter(([, t]) => em - t < PAGINA_IGUAL_MIN * 60000));
+    if (marcas[marca]) return false; // a mesma lista há menos de 30 min: nada mudou
+    if (em - ant.em < PAGINA_INTERVALO_MIN * 60000) {
+      // Mandou há pouco: guarda (junto com o que já esperava) e manda quando o intervalo passar.
+      const espera = s[kw] || { pagina: pagina.pagina, respostas: [] };
+      espera.pagina = pagina.pagina;
+      espera.respostas = [...espera.respostas, ...pagina.respostas].slice(-40);
+      if (pagina.saldo) espera.saldo = pagina.saldo;
+      await sessao.set({ [kw]: espera });
+      chrome.alarms.create(chave('pagina', casa), { when: ant.em + PAGINA_INTERVALO_MIN * 60000 });
+      return false;
+    }
+    marcas[marca] = em;
+    await sessao.set({ [ke]: { em, marcas } });
+    return true;
+  });
+  filaPagina = pronto.catch(() => {});
+  return pronto;
+}
+
+// Resumo curto do conteúdo da página (para saber se é a mesma lista de antes).
+function assinatura(pagina) {
+  const texto = JSON.stringify([pagina.respostas, pagina.saldo || null]);
+  let h1 = 5381, h2 = 52711;
+  for (let i = 0; i < texto.length; i++) {
+    const c = texto.charCodeAt(i);
+    h1 = (h1 * 33) ^ c;
+    h2 = (h2 * 33) ^ c;
+  }
+  return `${texto.length}:${(h1 >>> 0).toString(36)}${(h2 >>> 0).toString(36)}`;
+}
+
+// O intervalo passou: manda o que esperava da página aberta pelo Lucas.
+async function mandarEspera(casa) {
+  const kw = chave('paginaEspera', casa);
+  const espera = (await sessao.get(kw))[kw];
+  if (!espera || !CASAS[casa]) return;
+  await sessao.remove(kw);
+  const pagina = { pagina: espera.pagina, respostas: espera.respostas };
+  if (espera.saldo) pagina.saldo = espera.saldo;
+  const em = Date.now();
+  if (!(await liberarPagina(casa, pagina, em))) return;
+  await enviarPagina(casa, pagina, {}, { tabId: -1, naLeitura: false, leitura: null, fluxo: null, pedida: false, em });
+}
+
+async function enviarPagina(casa, pagina, msg, { tabId, naLeitura, leitura, fluxo, pedida, em }) {
+  const c = CASAS[casa];
   const como = naLeitura ? leitura.origem : fluxo ? 'botao' : 'pagina';
   let r;
   if (msg.semLogin) r = { ok: false, semLogin: true, diag: msg.diag || null, erro: c.semLogin || c.semApostas };
@@ -406,6 +470,7 @@ chrome.runtime.onMessage.addListener((msg, sender, responder) => {
 });
 
 chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name.startsWith('pagina:')) { mandarEspera(a.name.slice('pagina:'.length)); return; }
   if (a.name !== 'fim-casa') return;
   emFila(async () => {
     const { leitura } = await sessao.get('leitura');

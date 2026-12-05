@@ -154,6 +154,52 @@ test('fundo: página aberta pelo Lucas — lê em silêncio o que a página rece
   assert.deepEqual(apostas(r).map((m) => m.casa), ['duel', 'stake']);
 });
 
+test('fundo: página deixada aberta (1win pede a lista a cada 10 s) — mesma lista só depois de 30 min, no máximo um envio a cada 2 min', async () => {
+  const r = chromeFalso({ programa: () => ({ ok: true, lidas: 17 }) });
+  const W = 'https://1win.com/betting/bets-history';
+  const lista = (x) => ({ tipo: 'onewin-pagina', pagina: 'onewin:historico', respostas: [{ url: 'h', corpo: x }] });
+  const voltar = async (min) => { // o tempo passa: tudo o que foi guardado fica "min" minutos mais velho
+    const k = 'paginaEnviada:onewin', e = r.sessao.dados[k];
+    e.em -= min * 60000;
+    for (const m of Object.keys(e.marcas)) e.marcas[m] -= min * 60000;
+  };
+  daPagina(r, 7, W, lista('A'));
+  await esperar();
+  assert.equal(apostas(r).length, 1, 'a primeira vai na hora');
+
+  for (let i = 0; i < 5; i++) daPagina(r, 7, W, lista('A')); // a página repete a mesma lista
+  await esperar();
+  assert.equal(apostas(r).length, 1, 'lista igual: não vai de novo');
+
+  daPagina(r, 7, W, lista('B')); // mudou, mas mandou há pouco: espera
+  daPagina(r, 7, W, lista('C'));
+  await esperar();
+  assert.equal(apostas(r).length, 1);
+  assert.ok(r.alarmes['pagina:onewin'], 'alarme para quando os 2 minutos passarem');
+  await voltar(2.5);
+  r.ev.alarme.disparar({ name: 'pagina:onewin' });
+  await esperar();
+  assert.equal(apostas(r).length, 2, 'o que esperava vai junto, num envio só');
+  assert.deepEqual(apostas(r)[1].paginas[0].respostas.map((x) => x.corpo), ['B', 'C']);
+
+  await voltar(5);
+  daPagina(r, 7, W, lista('A'));
+  await esperar();
+  assert.equal(apostas(r).length, 2, 'a lista A de novo em menos de 30 min: não vai');
+  await voltar(30);
+  daPagina(r, 7, W, lista('A'));
+  await esperar();
+  assert.equal(apostas(r).length, 3, 'depois de 30 min vai de novo');
+
+  // Leitura pedida pelo Lucas (botão) não espera nada: vai sempre.
+  await doPopup(r, 'ler', { casa: 'onewin' });
+  await esperar();
+  const aba = r.abasNovas.at(-1).id;
+  daPagina(r, aba, ONEWIN, lista('A'));
+  await esperar();
+  assert.equal(apostas(r).length, 4);
+});
+
 test('fundo: Stake aberta pelo menu do site — recarrega a aba do Lucas uma vez (F5), a mesma página no máximo a cada 2 minutos', async () => {
   const r = chromeFalso();
   r.ev.msg.disparar({ tipo: 'stake-abriu', caminho: '/pt/my-bets/sports' }, { id: ID, tab: { id: 9 }, frameId: 0, url: 'https://evil.example.com/' }, () => {});

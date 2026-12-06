@@ -66,15 +66,19 @@ async function admin(rota, request, env, deps) {
       url: origem + '/telegram', secret_token: env.TELEGRAM_WEBHOOK_SECRET, allowed_updates: ['message', 'callback_query'],
       drop_pending_updates: true, max_connections: 5,
     });
-    await ctx.tg.api('setMyCommands', { commands: COMANDOS, scope: { type: 'chat', chat_id: env.TELEGRAM_CHAT_ID } });
     ctx.config = await gravarConfig(ctx.kv, { modo });
     let login = 'ok';
     try { await abrirFirestore(env, { fetchFn: ctx.fetchFn }); } catch (e) { login = descrever(e); }
+    // Bot que o Lucas ainda não abriu (nunca tocou em Começar): o Telegram responde 400 "chat not found" ao menu e à
+    // mensagem. O webhook já está ligado; ao tocar em Começar, o /start põe o menu e responde (comandos.mjs).
+    const semChat = (e) => (e instanceof TelegramError && (e.status === 400 || e.status === 403)
+      ? 'abra o bot no Telegram e toque em Começar (/start)' : describeTelegram(e));
     let chat = 'ok';
     try {
+      await ctx.tg.api('setMyCommands', { commands: COMANDOS, scope: { type: 'chat', chat_id: env.TELEGRAM_CHAT_ID } });
       await ctx.enviar(`🟢 <b>Central no Cloudflare ligada</b> (${modo === 'producao' ? 'produção' : 'modo de teste'})\n` +
         'Mande /historico, /abertas ou /saldo. Respondo mesmo com o PC desligado.' + (login === 'ok' ? '' : `\n⚠️ Login do app: ${login}.`), { reply_markup: TECLADO });
-    } catch (e) { chat = e instanceof TelegramError && e.status === 403 ? 'abra o bot no Telegram e toque em Começar (/start)' : describeTelegram(e); }
+    } catch (e) { chat = semChat(e); }
     return json({ ok: true, bot: '@' + me.username, modo, webhook: origem + '/telegram', login, chat });
   }
   if (rota === 'desligar') {

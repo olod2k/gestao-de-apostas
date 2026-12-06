@@ -138,6 +138,8 @@ export async function tratarUpdate(ctx, u) {
       return 'teste-saldo';
     }
     if (cmd === '/start' || cmd === '/ajuda' || cmd === '/help') {
+      // Primeira conversa com o bot: o menu "/" só pode ser posto depois que o Lucas toca em Começar.
+      if (cmd === '/start') await ctx.tg.api('setMyCommands', { commands: COMANDOS, scope: { type: 'chat', chat_id: ctx.chatId } }).catch(() => {});
       await ctx.enviar(AJUDA + (ctx.modo === 'producao' ? '' : '\n\n🧪 Modo de teste: os botões de saldo só simulam; /teste_saldo mostra um exemplo.'), { reply_markup: TECLADO });
       return 'ajuda';
     }

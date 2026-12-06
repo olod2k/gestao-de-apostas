@@ -459,3 +459,29 @@ test('depósito já registrado (lido da casa ou à mão): o primeiro toque avisa
   await tratarUpdate(ctx2, Object.assign(msg('/saldo'), { message: Object.assign(msg('/saldo').message, { date: (NOW + 31 * 864e5) / 1000 }) }));
   assert.doesNotMatch(tg2.sent().at(-1).text, /sem resposta/);
 });
+
+test('ligar com um bot que o Lucas ainda não abriu: não dá erro, diz para tocar em Começar; o /start põe o menu', async () => {
+  const { TelegramError } = await import('../../monitor/formato.mjs');
+  const tg = fakeTg();
+  const api = tg.api;
+  tg.api = async (method, body) => { if (method === 'setMyCommands' || method === 'sendMessage') { tg.calls.push({ method, body, falhou: true }); throw new TelegramError(400); } return api(method, body); };
+  tg.send = async () => { throw new TelegramError(400); };
+  const kvNs = memKV();
+  const deps = { kv: (await import('../src/kv.mjs')).makeKV(kvNs), telegram: tg, abrirStore: async () => memStore(), log: () => {}, now: () => NOW,
+    fetch: async () => new Response(JSON.stringify({ id_token: 'id', refresh_token: 'r', expires_in: '3600', user_id: 'u1' })) };
+  esquecerSessao();
+  const r = await atender(new Request('https://c.exemplo.workers.dev/admin/ligar', { method: 'POST', headers: { 'x-central-chave': SEGREDO }, body: '{}' }), ENV, undefined, deps);
+  assert.equal(r.status, 200);
+  const j = await r.json();
+  assert.equal(j.ok, true);
+  assert.equal(j.chat, 'abra o bot no Telegram e toque em Começar (/start)');
+  assert.ok(tg.calls.some((c) => c.method === 'setWebhook'), 'o webhook fica ligado');
+  assert.equal(JSON.parse(kvNs.m.get('config')).modo, 'teste');
+  // depois do Começar: o /start põe o menu na conversa e responde
+  const tg2 = fakeTg();
+  const ctx = await criarContexto(ENV, Object.assign({}, deps, { telegram: tg2 }));
+  assert.equal(await tratarUpdate(ctx, msg('/start')), 'ajuda');
+  assert.deepEqual(tg2.calls.find((c) => c.method === 'setMyCommands').body.scope, { type: 'chat', chat_id: CHAT });
+  assert.match(tg2.sent().at(-1).text, /Comandos:/);
+  esquecerSessao();
+});

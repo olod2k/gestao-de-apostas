@@ -25,8 +25,10 @@ export async function abrirFirestore(env, { fetchFn = (...a) => fetch(...a), now
   if (!token) throw new SemLoginError();
   const de = token.slice(-12);
   if (!sessao || sessao.de !== de || sessao.expiresAt - FOLGA_MS < now()) {
+    const antes = now();
     const r = await refreshLogin({ refreshToken: token, fetchFn });
-    sessao = { uid: r.uid, idToken: r.idToken, expiresAt: r.expiresAt, de };
+    // Validade pelo mesmo relógio que confere (o refreshLogin usa o do sistema): 1 h a partir do pedido.
+    sessao = { uid: r.uid, idToken: r.idToken, expiresAt: antes + (r.expiresAt - Date.now()), de };
   }
   return openRestStore({ uid: sessao.uid, idToken: sessao.idToken, fetchFn });
 }

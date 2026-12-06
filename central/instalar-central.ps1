@@ -186,17 +186,19 @@ if ($conteudo -match 'id = "PREENCHER_PELO_INSTALADOR"') {
     Write-Host '     Espaço de dados criado.'
 }
 $pub = Invoke-Wrangler @('deploy') -Capturar
-# Primeira vez na conta: falta escolher o nome do endereço *.workers.dev. O Cloudflare dá o link da página certa;
-# o instalador abre no navegador e espera você escolher.
-for ($tentativa = 1; $tentativa -le 3 -and $pub.Texto -match '(https://dash\.cloudflare\.com/[0-9a-f]+/workers/onboarding)'; $tentativa++) {
-    $painel = $Matches[1]
+# Primeira vez na conta: falta escolher o nome do endereço *.workers.dev. O próprio wrangler pergunta, nesta janela
+# (o link que ele dá para o painel, ".../workers/onboarding", dá 404 no painel novo do Cloudflare).
+for ($tentativa = 1; $tentativa -le 3 -and $pub.Texto -match 'register a workers\.dev subdomain'; $tentativa++) {
     Write-Host ''
     Write-Host '     Falta escolher o nome do seu endereço no Cloudflare (só desta primeira vez).' -ForegroundColor Yellow
-    Write-Host '     O navegador vai abrir na página certa: escolha um nome (ex.: lucas-apostas), confirme e volte aqui.'
-    Write-Host "     (Se não abrir: $painel)"
-    Start-Process $painel
-    $null = Read-Host '     Quando terminar no navegador, aperte Enter aqui'
-    Write-Host '     Publicando de novo...'
+    Write-Host '     O Cloudflare vai perguntar aqui embaixo, em inglês:'
+    Write-Host '       "Would you like to register a workers.dev subdomain now?"  -> aperte Y e Enter'
+    Write-Host '       "What would you like your workers.dev subdomain to be?"    -> digite um nome (ex.: lucas-apostas) e Enter'
+    Write-Host '       se perguntar se pode criar/confirmar, aperte Y e Enter.'
+    Write-Host ''
+    $null = Invoke-Wrangler @('deploy')
+    Write-Host ''
+    Write-Host '     Conferindo a publicação...'
     $pub = Invoke-Wrangler @('deploy') -Capturar
 }
 if ($pub.Codigo -ne 0 -or $pub.Texto -notmatch '(https://[a-z0-9.-]+\.workers\.dev)') { Write-Host $pub.Texto; throw 'A publicação do Worker falhou (veja acima). Rode o instalador de novo.' }

@@ -478,7 +478,7 @@ test('main: segredos faltando não falha; execução completa só imprime contag
     Object.assign(cb(5), { selection: Object.assign({}, cb(5).selection, { eventId: '404' }) })];
   const st = memStore({ settings: { accounts: [ACCOUNT, Object.assign({}, ACCOUNT, { id: 'x', house: 'Stake', collector: 'robo' })] } });
   const out = [];
-  const env = { CLOUDBET_API_KEY: 'k', FIREBASE_SERVICE_ACCOUNT: '{}', FIREBASE_UID: 'u' };
+  const env = { CLOUDBET_API_KEY: 'k', FIREBASE_EMAIL: 'e', FIREBASE_PASSWORD: 'p' };
   const client = fakeClient(all);
   assert.equal(await main(env, { log: (m) => out.push(m), store: st, client, rate: rateFake, now: T0 }), 0);
   assert.equal(client.events, 3, 'um jogo por aposta nova (recusada e dinheiro de teste não consultam)');
@@ -505,14 +505,12 @@ test('main: segredos faltando não falha; execução completa só imprime contag
 });
 
 test('erros sem valores no log', () => {
-  assert.match(describe(new CloudbetError(403)), /plano B/);
-  assert.match(describe(new CloudbetError(401)), /CLOUDBET_API_KEY/);
+  assert.match(describe(new CloudbetError(403)), /bloqueado nesta rede/);
+  assert.match(describe(new CloudbetError(401)), /-TrocarChaves/);
   assert.match(describe(new LoginError(400, "INVALID_LOGIN_CREDENTIALS")), /rode o instalador de novo/);
   assert.match(describe(new FirestoreRestError(403)), /regras do Firestore/);
   // Cota grátis do dia (4/dez/2026): frase que diz quando volta, e continua passageira (aviso só depois de 2 h).
   assert.match(describe(new FirestoreRestError(429)), /cota grátis do dia acabou e volta às 5h/);
-  assert.match(describe({ code: 8 }), /cota grátis do dia/);
   assert.equal(isGrave(new FirestoreRestError(429)), false);
   for (const e of [new LoginError(400, "INVALID_LOGIN_CREDENTIALS"), new FirestoreRestError(500), new CloudbetError(0)]) assert.ok(!/@/.test(describe(e)));
-  assert.match(describe({ code: 7 }), /papéis da conta de serviço/);
 });

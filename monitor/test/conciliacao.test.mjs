@@ -88,6 +88,7 @@ test('depósito: sobra mais de meia unidade → aviso; só aí lê a banca e os 
   const aviso = r.conc.aviso;
   assert.deepEqual(aviso, { id: Math.floor(T + H).toString(36), em: T + H, sobra: 300, moeda: 'BRL', sobraBRL: 300, sobraU: 30, taxa: 1, antes: 500, depois: 800 });
   assert.deepEqual(r.conc.ultima, { em: T + H, estado: 'diferenca', dif: 300, moeda: 'BRL' });
+  assert.equal(r.resultado.avisoId, aviso.id, 'os botões da mensagem do PC apontam para este aviso');
   // Novo ponto de partida: a mesma diferença não é avisada de novo.
   r = await passo(r.conc, [aposta()], 800, T + 2 * H);
   assert.equal(r.estado, 'confere');

@@ -62,6 +62,12 @@ async function admin(rota, request, env, deps) {
   if (rota === 'ligar') {
     const modo = corpo.modo === 'producao' ? 'producao' : 'teste';
     const me = await ctx.tg.api('getMe');
+    // Logo depois de trocar o segredo do bot, o Cloudflare ainda pode atender com o token anterior por alguns segundos:
+    // ligar assim poria o webhook no bot errado. O instalador diz qual bot espera e tenta de novo (409).
+    const esperado = String(corpo.bot || '').replace(/^@/, '').toLowerCase();
+    if (esperado && String(me.username || '').toLowerCase() !== esperado) {
+      return json({ ok: false, erro: `a Central ainda está com o bot @${me.username}; tentando de novo`, esperando: true }, 409);
+    }
     await ctx.tg.api('setWebhook', {
       url: origem + '/telegram', secret_token: env.TELEGRAM_WEBHOOK_SECRET, allowed_updates: ['message', 'callback_query'],
       drop_pending_updates: true, max_connections: 5,

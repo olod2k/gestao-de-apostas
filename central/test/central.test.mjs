@@ -377,7 +377,12 @@ test('admin: só com a chave; ligar põe o webhook com o segredo, o menu só na 
   assert.equal((await atender(pedido('ligar', ''), ENV, undefined, deps)).status, 401);
   assert.equal((await atender(pedido('ligar', 'errada'), ENV, undefined, deps)).status, 401);
   esquecerSessao();
-  const r = await (await atender(pedido('ligar', SEGREDO, { modo: 'teste' }), ENV, undefined, deps)).json();
+  // segredo do bot trocado e o Cloudflare ainda com o token anterior: não liga nada no bot errado (o instalador repete)
+  const errado = await atender(pedido('ligar', SEGREDO, { modo: 'producao', bot: '@OutroBot' }), ENV, undefined, deps);
+  assert.equal(errado.status, 409);
+  assert.equal(tg.calls.some((c) => c.method === 'setWebhook'), false);
+  assert.equal(kvNs.m.has('config'), false);
+  const r = await (await atender(pedido('ligar', SEGREDO, { modo: 'teste', bot: 'testebot' }), ENV, undefined, deps)).json();
   assert.deepEqual({ ok: r.ok, bot: r.bot, modo: r.modo, login: r.login, chat: r.chat }, { ok: true, bot: '@TesteBot', modo: 'teste', login: 'ok', chat: 'ok' });
   const wh = tg.calls.find((c) => c.method === 'setWebhook').body;
   assert.deepEqual(wh, { url: 'https://central.exemplo.workers.dev/telegram', secret_token: SEGREDO, allowed_updates: ['message', 'callback_query'], drop_pending_updates: true, max_connections: 5 });

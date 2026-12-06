@@ -22,7 +22,7 @@
 import { pathToFileURL } from 'node:url';
 import { runCollector, makeRates, msDe, idFixo, localDate } from './comum.mjs';
 import { signIn, openRestStore } from './firestore-rest.mjs';
-import { openAvisos, avisosDaColeta } from './avisos.mjs';
+import { openAvisos, avisosDaColeta, tecladoDaColeta } from './avisos.mjs';
 import { sportLabel, describe as descreverComum, isGrave as graveComum } from './cloudbet.mjs';
 import { contaNova, soLeitura, linhasDoPlano } from './leitura.mjs';
 import { conciliar, textoConciliacao } from './conciliacao.mjs';
@@ -342,7 +342,7 @@ async function coletar(env, deps, { log, modo, avisos }) {
     } catch (e) {
       log('Avisos não montados: ' + describe(e) + '.');
     }
-    await avisos.sucesso(texto);
+    await avisos.sucesso(texto, tecladoDaColeta(account, n));
   }
   return 0;
 }

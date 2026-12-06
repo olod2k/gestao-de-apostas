@@ -1,7 +1,7 @@
 // Acesso ao Firestore pela API REST, entrando com o e-mail e a senha do app.
-// Usado no PC (plano B da Cloudbet e, na fase 4, o robô) e na Central no Cloudflare (central/, que entra pelo token de
+// Usado no PC (coletores, leitura pelo Chrome e scripts de correção) e na Central no Cloudflare (central/, que entra pelo token de
 // renovação do login do Lucas, refreshLogin): as regras de segurança valem, então ele só enxerga users/{uid}/** do
-// próprio Lucas. Mesma interface do firestore.mjs (conta de serviço) e sem dependências (nada do Node: roda no Worker).
+// próprio Lucas. Sem dependências (nada do Node: roda no Worker).
 // Respeita FIRESTORE_EMULATOR_HOST e FIREBASE_AUTH_EMULATOR_HOST (testes).
 const PROJECT = 'apostas-e3512';
 const WEB_API_KEY = 'AIzaSyAQzt3gydHmeaPKV7iRn74ssqq6VfUff9E'; // pública por design, a mesma do index.html
@@ -194,15 +194,15 @@ export function openRestStore({ uid, idToken, fetchFn = globalThis.fetch, projec
     async setting(name) { return getDoc('settings/' + name); },
     async state() { return (await getDoc('monitor/state')) || {}; },
     async betsToReview() { return query(fieldFilter('review', 'EQUAL', toValue('conferir'))); },
-    // Todas as fichas (botão "Tudo" do /historico, bot.mjs). Uma consulta só.
+    // Todas as fichas. Cuidado com a cota: o "Tudo" da Central usa soma e contagem (central/src/tudo.mjs), não isto.
     async allBets() { return query(); },
-    // Fichas em aberto (/abertas do bot.mjs): só as pendentes, uma consulta.
+    // Fichas em aberto (/abertas da Central): só as pendentes, uma consulta.
     async openBets() { return query(fieldFilter('result', 'EQUAL', toValue('pendente'))); },
     // Fichas da lixeira antiga (com deletedAt; não há lixeira desde 5/dez/2026): só elas, para o esvaziar-lixeira.mjs.
     async trashedBets() { return query(fieldFilter('deletedAt', 'GREATER_THAN', toValue(0))); },
     // Fichas de uma casa, pelo nome exato (correções únicas, ex.: corrigir-mercados.mjs), sem ler o histórico inteiro.
     async betsOfHouse(house) { return query(fieldFilter('bookie', 'EQUAL', toValue(String(house)))); },
-    // Só o que mudou desde ms (cópia local do bot, copia.mjs): fichas com updatedAt maior e exclusões de vez (tombstones).
+    // Só o que mudou desde ms: fichas com updatedAt maior e exclusões de vez (tombstones).
     async betsUpdatedSince(ms) { return query(fieldFilter('updatedAt', 'GREATER_THAN', toValue(Math.floor(ms)))); },
     async tombstonesSince(ms) { return (await query(fieldFilter('deletedAt', 'GREATER_THAN', toValue(Math.floor(ms))), 'tombstones')).map((d) => d.id); },
     async getBets(ids) {

@@ -7,11 +7,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { runCollector } from '../comum.mjs';
 import {
-  makeTelegram, TelegramError, describeTelegram, coletaMessage, limitAlerts, avisosDaColeta, openAvisos, makeBanks, weekStart,
+  makeTelegram, TelegramError, describeTelegram, coletaMessage, limitAlerts, avisosDaColeta, openAvisos, tecladoDaColeta, makeBanks, weekStart,
   moedaS, resumoCasa, saldoTexto,
 } from '../avisos.mjs';
 import { main as cloudbetMain, CloudbetError, isGrave } from '../cloudbet.mjs';
-import { main as resumoMain, resumoMessage, collectors, stopped } from '../resumo.mjs';
+import { resumoMessage, collectors, stopped } from '../relatorios.mjs';
 import { LoginError } from '../firestore-rest.mjs';
 
 // Firestore em memória com a mesma interface do firestore.mjs (mais setting/betsToReview da fase 3).
@@ -54,7 +54,7 @@ const tmpFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'avisos-')
 
 // Telegram falso: guarda as mensagens; "fail" faz a próxima chamada falhar.
 function fakeTelegram() {
-  const t = { sent: [], fail: null, async send(text) { if (t.fail) { const e = t.fail; throw e; } t.sent.push(text); return {}; } };
+  const t = { sent: [], extras: [], fail: null, async send(text, extra = {}) { if (t.fail) { const e = t.fail; throw e; } t.sent.push(text); t.extras.push(extra); return {}; } };
   return t;
 }
 
@@ -264,7 +264,7 @@ test('coletor da Cloudbet com Telegram: avisa o green, avisa a falha e o registr
   const file = tmpFile();
   const sent = [];
   const telegramFetch = async (url, init) => { sent.push(JSON.parse(init.body).text); return { status: 200, ok: true, json: async () => ({ ok: true, result: {} }) }; };
-  const env = { CLOUDBET_API_KEY: 'k', FIREBASE_SERVICE_ACCOUNT: '{}', FIREBASE_UID: 'u', TELEGRAM_BOT_TOKEN: '1:T', TELEGRAM_CHAT_ID: '42', MONITOR_AVISOS_ARQUIVO: file };
+  const env = { CLOUDBET_API_KEY: 'k', FIREBASE_EMAIL: 'e', FIREBASE_PASSWORD: 'p', TELEGRAM_BOT_TOKEN: '1:T', TELEGRAM_CHAT_ID: '42', MONITOR_AVISOS_ARQUIVO: file };
   const st = memStore({ settings: { monitor: { accounts: [ACCOUNT] }, banks: BANKS, limits: {} } });
   const logs = [];
   const go = (items, now, failWith) => cloudbetMain(env, { log: (m) => logs.push(m), store: st, client: client(items, failWith), rate, now, telegramFetch });
@@ -314,42 +314,33 @@ test('resumo das 23h: dia, semana, limites, fichas para conferir e última verif
   assert.deepEqual(stopped(collectors(accounts, state), now).map((c) => c.acc.id), ['acc2']);
 });
 
-test('GitHub: resumo e coletor parado mandam no Telegram, não repetem o aviso e o log só tem contagens', async () => {
-  const now = Date.parse('2026-12-03T02:03:00Z');
-  const st = memStore({
-    bets: [ficha({ id: 'a', date: '2026-12-02', result: 'win', profit: 50 }), ficha({ id: 'r', date: '2026-12-02', review: 'conferir' })],
-    settings: { monitor: { accounts: [ACCOUNT] }, banks: BANKS, limits: {} },
-    state: { 'cloudbet:acc1': { at: now - 40 * 3600e3 } },
-  });
+test('"Saldo não bate" do PC sai com os botões da Central (Depósito/Bônus/Ignorar ou Saque/Ignorar), também na fila', async () => {
+  const acc = { id: 'acc1', house: 'Cloudbet', name: 'Cloudbet principal' };
+  const sobrou = { conciliacao: { estado: 'diferenca', sobra: 30, avisoId: 'mabc' } };
+  const t = tecladoDaColeta(acc, sobrou);
+  assert.deepEqual(t.reply_markup.inline_keyboard[0].map((b) => [b.text, b.callback_data]),
+    [['Depósito', 'sd:dep:acc1:mabc'], ['Bônus', 'sd:bon:acc1:mabc'], ['Ignorar', 'sd:ign:acc1:mabc']]);
+  assert.deepEqual(tecladoDaColeta(acc, { conciliacao: { estado: 'diferenca', sobra: -5, avisoId: 'm2' } }).reply_markup.inline_keyboard[0].map((b) => b.callback_data),
+    ['sd:saq:acc1:m2', 'sd:ign:acc1:m2']);
+  // sem aviso de saldo (ou sem conta): mensagem sem botões
+  assert.deepEqual(tecladoDaColeta(acc, { conciliacao: { estado: 'confere' } }), {});
+  assert.deepEqual(tecladoDaColeta(acc, {}), {});
+  assert.deepEqual(tecladoDaColeta(null, sobrou), {});
+
+  const file = tmpFile();
   const tg = fakeTelegram();
-  const logs = [];
-  const go = (modo, at) => resumoMain([modo], {}, { store: st, telegram: tg, log: (m) => logs.push(m), now: at });
-
-  assert.equal(await go('resumo', now), 0);
-  assert.match(tg.sent[0], /Resumo de quarta-feira, 02\/12/);
-  assert.match(tg.sent[0], /1 ficha para conferir/);
-  assert.equal(await go('parado', now), 0);
-  assert.match(tg.sent[1], /⏸️ <b>Cloudbet principal<\/b>: o coletor não roda há 40 h/);
-  assert.equal(typeof st.db.state.parados.acc1, 'number');
-  assert.equal(await go('parado', now + 6 * 3600e3), 0);
-  assert.equal(tg.sent.length, 2, 'não repete em menos de 24 h');
-  assert.equal(await go('parado', now + 25 * 3600e3), 0);
-  assert.equal(tg.sent.length, 3, 'continua parado: repete depois de 24 h');
-  st.db.state['cloudbet:acc1'].at = now + 26 * 3600e3;
-  assert.equal(await go('parado', now + 27 * 3600e3), 0);
-  assert.equal(tg.sent.length, 3, 'voltou a rodar: sem aviso');
-
-  const text = logs.join('\n');
-  assert.match(text, /Resumo do dia enviado \(2 apostas no dia\)\./);
-  assert.match(text, /Coletores: 1 sem rodar há mais de 36 h; aviso enviado\./);
-  for (const secret of ['Cloudbet', 'Flamengo', 'acc1', 'R$']) assert.ok(!text.includes(secret), 'log público sem valores: ' + secret);
-
-  const out = [];
-  assert.equal(await resumoMain(['resumo'], {}, { log: (m) => out.push(m) }), 0);
-  assert.match(out[0], /Segredos do Telegram ainda não configurados/);
-  assert.equal(await resumoMain(['resumo'], { TELEGRAM_BOT_TOKEN: 't', TELEGRAM_CHAT_ID: '1' }, { log: (m) => out.push(m) }), 0);
-  assert.match(out[1], /Segredos do Firebase ainda não configurados/);
-  assert.equal(await resumoMain(['outra'], {}, { log: (m) => out.push(m) }), 1);
+  let now = T0;
+  const open = () => openAvisos({ env: { MONITOR_AVISOS_ARQUIVO: file }, conta: 'Coletor da Cloudbet', telegram: tg, log: () => {}, now: () => now });
+  await open().sucesso('💸 Saldo não bate', t);
+  assert.deepEqual(tg.extras[0], t);
+  // Telegram fora do ar: os botões ficam na fila com a mensagem e vão junto depois.
+  tg.fail = new TelegramError(0);
+  await open().sucesso('💸 Saldo não bate de novo', t);
+  tg.fail = null; now += 15 * 60000;
+  await open().sucesso('📥 outra leitura');
+  assert.equal(tg.sent.length, 3);
+  assert.deepEqual(tg.extras[1], t);
+  assert.deepEqual(tg.extras[2], {}, 'mensagem sem aviso de saldo vai sem botões');
 });
 
 test('avisosDaColeta: lê só as fichas de que a mensagem precisa (cota de leituras)', async () => {

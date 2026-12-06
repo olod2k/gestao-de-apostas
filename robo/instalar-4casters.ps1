@@ -27,6 +27,9 @@ if ((Resolve-Path $origem).Path -ne (Resolve-Path $base).Path) {
     Copy-Item (Join-Path $origem 'monitor\*.mjs'), (Join-Path $origem 'monitor\package.json') $destMonitor -Force
     Copy-Item (Join-Path $PSScriptRoot '*.ps1') $destRobo -Force
 }
+# Sobras do bot do PC e do aviso pelo GitHub (saíram em 6/dez/2026: agora é a Central no Cloudflare).
+foreach ($sobra in 'bot.mjs', 'copia.mjs', 'resumo.mjs', 'firestore.mjs') { Remove-Item (Join-Path $destMonitor $sobra) -Force -ErrorAction SilentlyContinue }
+foreach ($sobra in 'instalar-bot.ps1', 'desinstalar-bot.ps1') { Remove-Item (Join-Path $destRobo $sobra) -Force -ErrorAction SilentlyContinue }
 $node = (Get-Command node.exe -ErrorAction SilentlyContinue).Source
 if (-not $node) { $node = Join-Path $env:ProgramFiles 'nodejs\node.exe' }
 if (-not (Test-Path $node)) { throw 'Node.js não encontrado. Instale a versão LTS em nodejs.org e rode de novo.' }

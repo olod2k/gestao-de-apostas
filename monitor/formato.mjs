@@ -1,5 +1,5 @@
 // Formato das mensagens (igual ao app) e acesso ao Telegram, sem nada do Node nem do Windows.
-// Usado pelo PC (avisos.mjs, bot.mjs) e pela Central no Cloudflare (central/), para as contas e os textos baterem.
+// Usado pelo PC (avisos.mjs) e pela Central no Cloudflare (central/), para as contas e os textos baterem.
 
 const API = 'https://api.telegram.org/bot';
 const MAX_LEN = 3900; // o Telegram aceita até 4096 caracteres por mensagem

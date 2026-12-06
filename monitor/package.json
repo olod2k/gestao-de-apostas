@@ -1,14 +1,11 @@
 {
   "name": "monitor-apostas",
   "private": true,
-  "description": "Coletores do monitor de apostas (docs/monitor.md). Rodam no PC do Lucas (e o aviso de parado no GitHub Actions) e gravam no Firestore.",
+  "description": "Coletores do monitor de apostas (docs/monitor.md). Rodam no PC do Lucas e gravam no Firestore pelo login do app; sem dependências.",
   "type": "module",
   "engines": { "node": ">=22" },
   "scripts": {
     "cloudbet": "node cloudbet.mjs",
     "test": "node --test test/*.test.mjs"
-  },
-  "dependencies": {
-    "firebase-admin": "^14.5.1"
   }
 }

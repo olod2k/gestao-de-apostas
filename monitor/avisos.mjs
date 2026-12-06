@@ -3,10 +3,10 @@
 // No PC: logo depois de cada verificação, o coletor manda UMA mensagem com o que mudou (aposta nova, green ou red,
 // ficha para conferir, limite do app passado) e avisa quando para de funcionar e quando volta (openAvisos). A mensagem
 // começa com o resumo da casa (pedido do Lucas, 4/dez/2026): apostas lidas, novas, liquidadas e o saldo da conta.
-// No GitHub (resumo.mjs): resumo das 23h e coletor parado, com o mesmo makeTelegram() e as mesmas contas.
+// Na Central no Cloudflare (central/): bot, resumo do dia, relatório semanal e coletor parado, com o mesmo formato.mjs.
 //
 // Token do bot e chat vêm do ambiente (TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID): no PC, do Gerenciador de Credenciais
-// do Windows; no GitHub, de GitHub Secrets. Os valores vão só para o chat privado do Lucas no Telegram: o log continua
+// do Windows. Os valores vão só para o chat privado do Lucas no Telegram: o log continua
 // só com contagens, e nenhum erro repassa o endereço da API (que leva o token).
 import fs from 'node:fs';
 import { FINAL, localDate, diaDoLimite, normText } from './comum.mjs';
@@ -18,7 +18,7 @@ const ATRASO_MS = 10 * 60 * 1000;
 
 import {
   TelegramError, makeTelegram, describeTelegram, esc, num, brl, brlS, uS, uA, plural, RESULTADO, makeBanks, lossU, weekStart,
-  jogo, linhaMercado, moedaS, cut, dataHora,
+  jogo, linhaMercado, moedaS, cut, dataHora, botoesSaldo,
 } from './formato.mjs';
 
 // O formato e o Telegram ficam no formato.mjs (sem nada do Node), para a Central no Cloudflare usar os mesmos.
@@ -243,6 +243,15 @@ export async function avisosDaColeta({ store, conta, account = null, lidas, rate
   return coletaMessage({ conta, resumo, eventos, banks, limites: linhas, hoje: hojeLinhas({ eventos, banks, weekBets, today }), saldo, transacoes });
 }
 
+// Botões do "Saldo não bate" (Depósito/Saque/Bônus/Ignorar), respondidos pela Central no Cloudflare, que acha o aviso
+// em monitor/state pela conta e pelo id (conciliacao.mjs, conc.aviso). Devolve o extra do sendMessage ({} sem aviso).
+export function tecladoDaColeta(account, n) {
+  const r = n && n.conciliacao;
+  if (!account || !account.id || !r || r.estado !== 'diferenca' || !r.avisoId) return {};
+  const linha = botoesSaldo(String(account.id), { id: r.avisoId, sobra: r.sobra });
+  return linha ? { reply_markup: { inline_keyboard: [linha] } } : {};
+}
+
 /* ------------------------------------------------------------------
    Envio pelo PC: fila e falhas guardadas num arquivo local (MONITOR_AVISOS_ARQUIVO)
    ------------------------------------------------------------------ */
@@ -271,14 +280,15 @@ export function openAvisos({ env = process.env, conta = 'Coletor', fetchFn, tele
       fs.renameSync(file + '.tmp', file);
     } catch (e) { log('Avisos: não consegui guardar o arquivo de avisos (' + ((e && e.code) || 'erro') + ').'); }
   }
+  // novas = [{ text, extra }] (extra = campos a mais do sendMessage, ex.: os botões do saldo; vão junto na fila).
   async function enviar(novas) {
     const t = now();
-    const todas = [...mem.fila, ...novas.filter(Boolean).map((text) => ({ text, at: t }))];
+    const todas = [...mem.fila, ...novas.filter((m) => m && m.text).map((m) => Object.assign({ text: m.text, at: t }, m.extra && Object.keys(m.extra).length ? { extra: m.extra } : {}))];
     let i = 0, erro = null;
     for (; i < todas.length; i++) {
       const m = todas[i];
       const text = t - m.at > ATRASO_MS ? `<i>Aviso das ${hora(m.at)}, enviado com atraso:</i>\n${m.text}` : m.text;
-      try { await tg.send(text); } catch (e) { erro = e; break; }
+      try { await tg.send(text, m.extra || {}); } catch (e) { erro = e; break; }
     }
     mem.fila = file ? todas.slice(i).slice(-MAX_FILA) : [];
     save();
@@ -286,11 +296,12 @@ export function openAvisos({ env = process.env, conta = 'Coletor', fetchFn, tele
     if (erro) log(`Telegram: ${plural(todas.length - i, 'aviso', 'avisos')} ${file ? 'para a próxima verificação' : 'não enviado(s)'} (${describeTelegram(erro)}).`);
   }
   return {
-    async sucesso(texto) {
+    // extra: botões da mensagem (tecladoDaColeta).
+    async sucesso(texto, extra = {}) {
       const out = [];
-      if (mem.falha && mem.falha.avisado) out.push(`✅ <b>${esc(conta)}</b>: voltou a funcionar.`);
+      if (mem.falha && mem.falha.avisado) out.push({ text: `✅ <b>${esc(conta)}</b>: voltou a funcionar.` });
       mem.falha = null;
-      if (texto) out.push(texto);
+      if (texto) out.push({ text: texto, extra });
       await enviar(out);
     },
     async falha(motivo, grave) {
@@ -299,7 +310,7 @@ export function openAvisos({ env = process.env, conta = 'Coletor', fetchFn, tele
       const f = mem.falha || { desde: t, avisado: false };
       const out = [];
       if (!f.avisado && (grave || t - f.desde >= PASSAGEIRA_MS)) {
-        out.push(`⚠️ <b>${esc(conta)}</b> parou${grave ? '' : ' há mais de 2 h'}: ${esc(motivo)}.`);
+        out.push({ text: `⚠️ <b>${esc(conta)}</b> parou${grave ? '' : ' há mais de 2 h'}: ${esc(motivo)}.` });
         f.avisado = true;
       }
       f.motivo = motivo;

@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { runCollector, msDe, diaDoLimite, dataDaFicha, localDate, idFixo } from '../comum.mjs';
 import { limitAlerts, makeBanks } from '../avisos.mjs';
-import { collectors, stopped, EXTENSAO } from '../resumo.mjs';
+import { collectors, stopped, EXTENSAO } from '../relatorios.mjs';
 import { main as corrigir } from '../corrigir-datas.mjs';
 import { arquivoDatas, lerDatasJogos, guardarDatasJogos } from '../datas.mjs';
 import { datasDosJogos as datasCloudbet } from '../cloudbet.mjs';

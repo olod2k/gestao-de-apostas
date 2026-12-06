@@ -13,18 +13,18 @@
 #     já estão no Gerenciador de Credenciais; a senha não vai para o Cloudflare);
 #  6. liga o bot no Worker (webhook) e manda "Central no Cloudflare ligada" no Telegram.
 #
-# MODO DE TESTE (o padrão): usa um SEGUNDO bot, só de teste (criado no @BotFather), para não brigar com o bot do PC.
+# MODO DE TESTE: usa um SEGUNDO bot, só de teste (criado no @BotFather), para testar sem mexer no bot de verdade.
 # Os botões de saldo só simulam e as mensagens agendadas chegam com "🧪 Teste da Central".
 #
 # Outras opções:
-#   -Producao        passa para o bot de verdade (o mesmo dos avisos). Antes, o bot do PC precisa ter sido desligado.
+#   -Producao        passa para o bot de verdade (o mesmo dos avisos do PC).
 #   -Teste           volta para o bot de teste.
 #   -TrocarBot       pede de novo o token do bot de teste.
 #   -TrocarLogin     pega um token de renovação novo (ex.: depois de trocar a senha do app).
 #   -SoAtualizar     só publica o código novo (não mexe em segredos nem no webhook).
 #   -Estado          mostra a situação (webhook, login, modo, agendamentos), sem mudar nada.
 #   -Rodar <tarefa>  roda agora um agendamento: parado, semanal ou resumo (para testar).
-#   -Desligar        tira o webhook (o bot para de responder pela Central; volta atrás com instalar-bot.ps1 do PC).
+#   -Desligar        tira o webhook (o bot para de responder aos comandos; os avisos do PC continuam; religa rodando sem opções).
 param([switch]$Producao, [switch]$Teste, [switch]$TrocarBot, [switch]$TrocarLogin, [switch]$SoAtualizar, [switch]$Estado,
     [ValidateSet('parado', 'semanal', 'resumo')][string]$Rodar, [switch]$Desligar)
 
@@ -36,7 +36,6 @@ $central = $PSScriptRoot
 $robo = Join-Path (Split-Path $central -Parent) 'robo'
 $base = Join-Path $env:LOCALAPPDATA 'GestaoApostas'
 $arquivo = Join-Path $base 'central.json' # endereço do Worker e modo (nada secreto)
-$tarefaBotPc = 'GestaoApostas - Bot do Telegram'
 . (Join-Path $robo 'credenciais.ps1')
 . (Join-Path $robo 'telegram.ps1')
 
@@ -98,7 +97,8 @@ function Invoke-Central([string]$Url, [string]$Rota, [hashtable]$Corpo = @{}) {
             $codigo = 0; try { $codigo = [int]$_.Exception.Response.StatusCode } catch { }
             # Logo depois de publicar, o Cloudflare pode levar alguns segundos para usar o código e os segredos novos,
             # e um endereço *.workers.dev recém-criado pode levar um ou dois minutos para entrar no ar.
-            if ($i -lt $max -and ($codigo -eq 0 -or $codigo -eq 401 -or $codigo -ge 500)) {
+            # 409 = a Central ainda está com o bot anterior (o segredo novo leva alguns segundos para valer).
+            if ($i -lt $max -and ($codigo -eq 0 -or $codigo -eq 401 -or $codigo -eq 409 -or $codigo -ge 500)) {
                 if ($i -eq 2) { Write-Host '     Esperando o endereço da Central ficar no ar (pode levar até 2 minutos)...' }
                 Start-Sleep -Seconds 10; continue
             }
@@ -131,19 +131,11 @@ if ($Estado -or $Rodar -or $Desligar) {
     }
     Write-Host 'Tirando o webhook (o bot para de responder pela Central)...'
     $null = Invoke-Central $cfg.url 'desligar'
-    Write-Host '     Pronto. Para o bot do PC voltar a responder: instalar-bot.ps1 (pasta robo).'
+    Write-Host '     Pronto. Os avisos do PC continuam chegando. Para religar os comandos: rode este instalador sem opções.'
     return
 }
 
 $modo = if ($Producao) { 'producao' } elseif ($Teste) { 'teste' } elseif ($cfg -and $cfg.modo) { $cfg.modo } else { 'teste' }
-if ($modo -eq 'producao' -and (Get-ScheduledTask -TaskName $tarefaBotPc -ErrorAction SilentlyContinue)) {
-    Write-Host ''
-    Write-Host 'O bot do PC ainda está instalado. Ele e a Central não podem ler o mesmo bot ao mesmo tempo.' -ForegroundColor Yellow
-    Write-Host 'Primeiro desligue o bot do PC:'
-    Write-Host "   powershell -ExecutionPolicy Bypass -File `"$base\robo\desinstalar-bot.ps1`""
-    Write-Host 'e depois rode este instalador de novo com -Producao.'
-    return
-}
 
 Write-Host ''
 Write-Host '1/6  Instalando o wrangler (programa do Cloudflare) nesta pasta...'
@@ -266,7 +258,11 @@ if ($modo -eq 'teste') {
     $nomeBot = $bot.Usuario
 } else {
     $segredos.TELEGRAM_BOT_TOKEN = $telegram.Segredo
-    $nomeBot = (Invoke-GestaoTelegram $telegram.Segredo 'getMe').username
+    # O Telegram às vezes não responde de primeira: tenta até 4 vezes antes de desistir.
+    for ($i = 1; ; $i++) {
+        try { $nomeBot = (Invoke-GestaoTelegram $telegram.Segredo 'getMe').username; break }
+        catch { if ($i -ge 4) { throw }; Write-Host '     O Telegram não respondeu; tentando de novo...'; Start-Sleep -Seconds 5 }
+    }
 }
 # Trocou de bot: tira o webhook do bot anterior, para ele não continuar chamando a Central.
 if ($cfg -and $cfg.url -and $cfg.bot -and $cfg.bot -ne $nomeBot) {
@@ -294,7 +290,7 @@ if ($r.Codigo -ne 0) { throw 'O Cloudflare não aceitou os segredos. Rode de nov
 Write-Host '     Segredos guardados no Cloudflare.'
 
 Write-Host "6/6  Ligando o bot @$nomeBot na Central ($(if ($modo -eq 'producao') { 'produção' } else { 'modo de teste' }))..."
-$r = Invoke-Central $url 'ligar' @{ modo = $modo }
+$r = Invoke-Central $url 'ligar' @{ modo = $modo; bot = $nomeBot }
 Save-Config $url $modo $nomeBot
 Write-Host ''
 Write-Host "     Bot: $($r.bot)"

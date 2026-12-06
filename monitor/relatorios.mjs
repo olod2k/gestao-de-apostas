@@ -1,5 +1,5 @@
 // Relatórios do bot e dos agendamentos, sem nada do Node nem do Windows (docs/monitor.md, "Histórico pelo Telegram" e
-// "Central no Cloudflare"). Usados pelo PC (bot.mjs, resumo.mjs) e pela Central no Cloudflare (central/), para os
+// "Central no Cloudflare"). Usados pela Central no Cloudflare (central/; antes o bot do PC e o GitHub Actions), para os
 // números baterem com o app: /historico, /abertas, resumo do dia e aviso de coletor parado.
 import { localDate, shiftDate, diaDoLimite } from './comum.mjs';
 import { esc, num, brl, brlS, uS, uA, plural, makeBanks, cut, jogo, linhaMercado, lossU, weekStart, dataHora } from './formato.mjs';
@@ -210,7 +210,7 @@ export async function abertasTexto({ store, now }) {
 }
 
 /* ------------------------------------------------------------------
-   Resumo do dia e coletor parado (antes só no GitHub Actions, resumo.mjs)
+   Resumo do dia e coletor parado (antes no GitHub Actions)
    ------------------------------------------------------------------ */
 const H = 60 * 60 * 1000;
 export const PARADO_MS = 36 * H;

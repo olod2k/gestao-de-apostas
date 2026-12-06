@@ -31,7 +31,7 @@ import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { runCollector, makeRates, localDate } from './comum.mjs';
 import { signIn, openRestStore } from './firestore-rest.mjs';
-import { openAvisos, avisosDaColeta } from './avisos.mjs';
+import { openAvisos, avisosDaColeta, tecladoDaColeta } from './avisos.mjs';
 import { describe as descreverComum } from './cloudbet.mjs';
 import { comCache, apagarCache } from './cache.mjs';
 import { lerApostasStake } from './stake-leitor.mjs';
@@ -317,7 +317,7 @@ export async function receberApostas(msg, env = process.env, deps = {}) {
       try {
         const texto = await avisosDaColeta({ store, conta: account.name || account.house, account, lidas: leitura.lidas, rate,
           n, primeira: !prev.full, state, now: deps.now || Date.now(), transacoes: tx && tx.novas });
-        await avisos.sucesso(texto);
+        await avisos.sucesso(texto, tecladoDaColeta(account, n));
       } catch (e) {
         log('Avisos não enviados: ' + describe(e) + '.');
       }

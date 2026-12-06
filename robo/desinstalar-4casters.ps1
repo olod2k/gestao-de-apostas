@@ -1,5 +1,5 @@
 ﻿# Tira o coletor da 4casters deste PC: a tarefa agendada, a chave da 4casters e os arquivos dele.
-# Se o coletor da Cloudbet, a leitura pelo Chrome ou o bot do Telegram estiverem instalados, o login do app, o Telegram e a pasta
+# Se o coletor da Cloudbet, a leitura pelo Chrome ou a Central no Cloudflare estiverem instalados, o login do app, o Telegram e a pasta
 # %LOCALAPPDATA%\GestaoApostas ficam (eles usam); senão sai tudo. As apostas que já foram para o app continuam lá.
 # A chave continua valendo na 4casters: para cancelá-la, apague em 4casters.io → My Account → Security → API Keys.
 . (Join-Path $PSScriptRoot 'credenciais.ps1')
@@ -8,8 +8,8 @@ Remove-GestaoSegredo '4casters'
 $base = Join-Path $env:LOCALAPPDATA 'GestaoApostas'
 Set-Location $env:USERPROFILE
 $cloudbet = $null
-try { $cloudbet = Get-ScheduledTask -TaskName 'GestaoApostas - Coletor Cloudbet', 'GestaoApostas - Bot do Telegram' -ErrorAction SilentlyContinue } catch { }
-if ($cloudbet -or (Test-Path 'HKCU:\Software\Google\Chrome\NativeMessagingHosts\br.gestaoapostas.stake')) {
+try { $cloudbet = Get-ScheduledTask -TaskName 'GestaoApostas - Coletor Cloudbet' -ErrorAction SilentlyContinue } catch { }
+if ($cloudbet -or (Test-Path (Join-Path $base 'central.json')) -or (Test-Path 'HKCU:\Software\Google\Chrome\NativeMessagingHosts\br.gestaoapostas.stake')) {
     foreach ($nome in '4casters.log', '4casters.log.antigo', 'avisos-4casters.json') {
         $p = Join-Path $base $nome
         if (Test-Path $p) { Remove-Item $p -Force }

@@ -30,6 +30,9 @@ if ((Resolve-Path $origem).Path -ne (Resolve-Path $base).Path) {
     Copy-Item (Join-Path $PSScriptRoot '*.ps1') $destRobo -Force
     Copy-Item (Join-Path $PSScriptRoot 'extensao\*') $destExtensao -Recurse -Force
 }
+# Sobras do bot do PC e do aviso pelo GitHub (saíram em 6/dez/2026: agora é a Central no Cloudflare).
+foreach ($sobra in 'bot.mjs', 'copia.mjs', 'resumo.mjs', 'firestore.mjs') { Remove-Item (Join-Path $destMonitor $sobra) -Force -ErrorAction SilentlyContinue }
+foreach ($sobra in 'instalar-bot.ps1', 'desinstalar-bot.ps1') { Remove-Item (Join-Path $destRobo $sobra) -Force -ErrorAction SilentlyContinue }
 # Sobras: extensão 1.x (janela "Leitura de apostas"; a 2.0 só lê quando o Lucas pede), Melbet (saiu na 2.4.3) e
 # aprendizado da Marathonbet (saiu na 2.5.0: conta restrita a saques).
 foreach ($sobra in 'leitura.html', 'melbet.js', 'melbet-pagina.js', 'aprender.js', 'aprender-pagina.js') {

@@ -1,17 +1,16 @@
-// Coletor da Cloudbet (fase 2 do docs/monitor.md). Roda a cada 30 min no PC do Lucas (plano B, robo/) ou no GitHub Actions.
+// Coletor da Cloudbet (fase 2 do docs/monitor.md). Roda a cada 30 min no PC do Lucas (robo/; a Cloudbet bloqueia o GitHub).
 // Só LÊ, pela API oficial (chave de Trading): histórico de apostas (simples e múltiplas) e saldo. Nunca chama o endpoint de apostar.
-// Os logs do Actions são públicos: este script só imprime contagens, nunca valores, eventos, saldos ou IDs.
+// O registro (cloudbet.log) só tem contagens, nunca valores, eventos, saldos ou IDs.
 //
 // Variáveis de ambiente:
 // - CLOUDBET_API_KEY (sempre);
-// - no PC: FIREBASE_EMAIL e FIREBASE_PASSWORD (login do app; vêm do Gerenciador de Credenciais do Windows) e MONITOR_DNS=1;
-// - no GitHub: FIREBASE_SERVICE_ACCOUNT (JSON) e FIREBASE_UID (GitHub Secrets);
-// - avisos no Telegram (só no PC, fase 3): TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID e MONITOR_AVISOS_ARQUIVO.
+// - FIREBASE_EMAIL e FIREBASE_PASSWORD (login do app; vêm do Gerenciador de Credenciais do Windows) e MONITOR_DNS=1;
+// - avisos no Telegram (fase 3): TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID e MONITOR_AVISOS_ARQUIVO.
 // A conta vem de Banca e dados → Contas monitoradas (casa "Cloudbet", coletor "API oficial").
 import { pathToFileURL } from 'node:url';
 import { runCollector, makeRates, splitEvent, FINAL, msDe, idFixo, localDate } from './comum.mjs';
 import { LoginError, FirestoreRestError, signIn, openRestStore } from './firestore-rest.mjs';
-import { openAvisos, avisosDaColeta } from './avisos.mjs';
+import { openAvisos, avisosDaColeta, tecladoDaColeta } from './avisos.mjs';
 import { conciliar, textoConciliacao } from './conciliacao.mjs';
 
 const BASE = 'https://sports-api.cloudbet.com/pub';
@@ -280,8 +279,8 @@ const COTA = 'o Firestore recusou por limite de uso (HTTP 429): se continuar, a 
 export function describe(e) {
   if (e instanceof CloudbetError) {
     if (e.status === 0) return 'a Cloudbet não respondeu';
-    if (e.status === 401) return 'a Cloudbet recusou a chave (HTTP 401): confira a chave de API (no PC: rode o instalador de novo; no GitHub: segredo CLOUDBET_API_KEY)';
-    if (e.status === 403) return 'a Cloudbet recusou a chamada (HTTP 403): chave sem permissão ou acesso bloqueado nesta rede (o GitHub é bloqueado: plano B no docs/monitor.md)';
+    if (e.status === 401) return 'a Cloudbet recusou a chave (HTTP 401): confira a chave de API (rode o instalar-cloudbet.ps1 com -TrocarChaves)';
+    if (e.status === 403) return 'a Cloudbet recusou a chamada (HTTP 403): chave sem permissão ou acesso bloqueado nesta rede';
     if (e.status === 429) return 'a Cloudbet pediu para esperar (HTTP 429)';
     return `a Cloudbet respondeu HTTP ${e.status}`;
   }
@@ -297,10 +296,6 @@ export function describe(e) {
     if (e.status === 429) return COTA;
     return `o Firestore respondeu HTTP ${e.status}`;
   }
-  if (e && e.code === 8) return COTA;
-  if (e && e.code === 7) return 'o Firestore negou acesso (código 7): confira os papéis da conta de serviço';
-  if (e && e.code === 16) return 'o Firestore não aceitou a conta de serviço (código 16): confira o segredo FIREBASE_SERVICE_ACCOUNT';
-  if (e && typeof e.code === 'number') return `erro do Firestore (código ${e.code})`;
   return (e && e.name) || 'erro desconhecido';
 }
 
@@ -309,22 +304,22 @@ export function isGrave(e) {
   if (e instanceof CloudbetError) return e.status === 401 || e.status === 403;
   if (e instanceof LoginError) return e.status !== 0 && !/TOO_MANY/.test(e.code);
   if (e instanceof FirestoreRestError) return e.status === 401 || e.status === 403;
-  return !!e && (e.code === 7 || e.code === 16);
+  return false;
 }
 
 export async function main(env = process.env, deps = {}) {
   const log = deps.log || console.log;
-  const key = env.CLOUDBET_API_KEY, sa = env.FIREBASE_SERVICE_ACCOUNT, uid = env.FIREBASE_UID;
+  const key = env.CLOUDBET_API_KEY;
   const login = !!(env.FIREBASE_EMAIL && env.FIREBASE_PASSWORD);
-  if (!key || !(login || (sa && uid))) {
-    log('Segredos ainda não configurados (CLOUDBET_API_KEY e o acesso ao Firebase). Nada a fazer.');
+  if (!key || !(login || deps.store)) {
+    log('Segredos ainda não configurados (CLOUDBET_API_KEY e o login do app). Nada a fazer.');
     return 0;
   }
   // Avisos no Telegram: só quando o token e o chat estão no ambiente (no PC). O log continua só com contagens.
   const avisos = deps.avisos !== undefined ? deps.avisos
     : openAvisos({ env, conta: 'Coletor da Cloudbet', fetchFn: deps.telegramFetch, log, now: deps.now ? () => deps.now : undefined });
   try {
-    return await collect(env, deps, { log, key, sa, uid, login, avisos });
+    return await collect(env, deps, { log, key, avisos });
   } catch (e) {
     if (avisos) {
       try { await avisos.falha(describe(e), isGrave(e)); } catch (x) { /* o erro que importa é o da coleta */ }
@@ -333,19 +328,12 @@ export async function main(env = process.env, deps = {}) {
   }
 }
 
-async function collect(env, deps, { log, key, sa, uid, login, avisos }) {
+async function collect(env, deps, { log, key, avisos }) {
   let store = deps.store;
-  if (!store && login) {
-    // No PC: entra com o e-mail e a senha do app; as regras do Firestore valem (só users/{uid} do próprio Lucas).
+  if (!store) {
+    // Entra com o e-mail e a senha do app; as regras do Firestore valem (só users/{uid} do próprio Lucas).
     const session = await signIn({ email: env.FIREBASE_EMAIL, password: env.FIREBASE_PASSWORD });
     store = openRestStore(session);
-  } else if (!store) {
-    let serviceAccount;
-    try { serviceAccount = JSON.parse(sa); } catch (e) {
-      log('O segredo FIREBASE_SERVICE_ACCOUNT não é um JSON válido: cole o conteúdo inteiro do arquivo .json da conta de serviço.');
-      return 1;
-    }
-    store = (await import('./firestore.mjs')).openStore({ serviceAccount, uid });
   }
 
   const settings = await store.monitorSettings();
@@ -419,7 +407,7 @@ async function collect(env, deps, { log, key, sa, uid, login, avisos }) {
     } catch (e) {
       log('Avisos não montados: ' + describe(e) + '.');
     }
-    await avisos.sucesso(texto);
+    await avisos.sucesso(texto, tecladoDaColeta(account, n));
   }
   return 0;
 }

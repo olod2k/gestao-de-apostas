@@ -255,6 +255,7 @@ export async function conciliar({ conc, bets = [], balance = null, prevSeen = {}
     if (estado === 'diferenca') {
       novo.aviso = { id: Math.floor(now).toString(36), em: now, sobra: resultado.sobra, moeda: base.moeda, sobraBRL: resultado.sobraBRL,
         sobraU: resultado.sobraU, taxa: c.taxa, antes: base.antes, depois: saldo };
+      resultado.avisoId = novo.aviso.id; // os botões da mensagem do PC apontam para este aviso
     }
     return { conc: novo, resultado };
   };

@@ -5,6 +5,10 @@ desligado (/historico, /abertas, /saldo, /resumo e os botões dos avisos de sald
 relatório semanal de saldo (domingo às 21h). O resumo do dia às 23h existe, mas vem desligado (liga pelo /resumo).
 Detalhes técnicos: `docs/monitor.md`, seção "Central no Cloudflare: bot, agendamentos e conector".
 
+**Situação: em produção desde 6/dez/2026**, no bot de verdade (@BetinhoGDABot). O bot do PC, o aviso pelo GitHub
+(`monitor.yml`) e o cron-job.org saíram. O PC continua com os coletores, a extensão e os avisos das leituras (o
+"Saldo não bate" agora vem com os botões Depósito/Saque/Bônus/Ignorar, que a Central responde).
+
 - Entra no app com o **seu login** (só o token de renovação fica no Cloudflare; a senha fica só no PC). As regras do
   Firestore valem para a Central como valem para o app.
 - Só responde ao seu chat, e só a pedidos que trazem a chave secreta do webhook (o Telegram manda; ninguém mais sabe).
@@ -12,9 +16,9 @@ Detalhes técnicos: `docs/monitor.md`, seção "Central no Cloudflare: bot, agen
 - Só grava no app quando você confirma um botão de saldo (Depósito/Saque/Bônus), e antes guarda uma cópia da lista
   de Saldo por casa no Cloudflare (90 dias).
 
-## A. Instalar em modo de teste (uma vez)
+## A. Instalar em modo de teste (feito em 6/dez/2026; serve para outro PC ou para instalar de novo)
 
-Nada do que existe hoje muda: o bot de verdade, o bot do PC, o GitHub e o cron-job.org continuam iguais.
+O modo de teste usa um segundo bot, para testar sem mexer no bot de verdade.
 
 1. **Bot de teste.** No Telegram, abra o **@BotFather**, mande `/newbot`, dê um nome (ex.: "Betinho Teste") e um
    usuário terminado em `bot`. Ele responde com um token: **não cole no chat do Claude**; o instalador pede.
@@ -61,11 +65,23 @@ Rodados assim, sempre mandam a mensagem e não guardam nada (`-Rodar parado` mos
 teste: o de coletor parado só manda mensagem se a Cloudbet ou a 4casters estiverem sem ler há mais de 36 h, e domingo
 às 21h o semanal chega no bot de teste. Situação do webhook e do login: `-Estado`.
 
-## C. Passar para o bot de verdade (só depois do seu OK)
+Para testar de novo mais tarde: `-Teste` (enquanto isso o bot de verdade não responde aos comandos; os avisos do PC
+continuam chegando) e, no fim, `-Producao`.
 
-O Claude faz com você, mostrando antes o que sai: desligar o bot do PC (`desinstalar-bot.ps1`), rodar o instalador com
-`-Producao`, tirar os comandos do programa do PC, pôr os botões Depósito/Saque/Bônus/Ignorar nos avisos de saldo e
-tirar o `monitor.yml` do GitHub e a tarefa do cron-job.org. Para voltar atrás: `-Desligar` e `instalar-bot.ps1`.
+## C. Bot de verdade (feito em 6/dez/2026)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File central\instalar-central.ps1 -Producao
+```
+
+O instalador guarda o token do bot de verdade (o mesmo dos avisos do PC), espera o Cloudflare passar a usar o token
+novo e só então liga o bot na Central; se o Telegram não responder de primeira, tenta de novo. No fim chega
+**"🟢 Central no Cloudflare ligada (produção)"** na conversa do bot de verdade. Os botões de saldo passam a gravar de
+verdade (sempre pedindo confirmação, com cópia antes).
+
+- `-Desligar`: o bot para de responder aos comandos (os avisos do PC continuam). Para religar: rode o instalador sem
+  opções (ele mantém o modo salvo).
+- `-Estado`: mostra o webhook, o último erro do Telegram, o login e os agendamentos, sem mudar nada.
 
 ## Outras opções do instalador
 

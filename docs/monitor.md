@@ -9,7 +9,7 @@ O monitor registra sozinho, no Gestão de Apostas, cada aposta feita em qualquer
 Regras que valem para todas as fases:
 
 - **Firebase continua no plano Spark.** Nada de Cloud Functions, que só existem no plano Blaze, e nada de Cloud Storage para imagens. No Spark, se uma cota estoura, o Firebase desliga aquele produto em vez de cobrar.
-- **Toda automação roda em lugar gratuito:** GitHub Actions do repositório (que é público, onde os runners padrão não cobram minutos) ou o próprio PC do Lucas, pelo robô agendado.
+- **Toda automação roda em lugar gratuito:** o próprio PC do Lucas (coletores e extensão) ou a Central no Cloudflare (Workers, Cron Triggers e KV no plano grátis: o bot e o que precisa funcionar com o PC desligado). O GitHub Actions só publica o site.
 - **Nenhum serviço que peça cartão.** IA, bot e APIs entram só nas faixas gratuitas.
 - **Nenhum coletor aposta.** Todos só leem histórico e saldo. A única exceção é o módulo opcional de apostas automáticas, só na Cloudbet e pela API oficial. O robô do PC usa a sessão salva de cada casa e só usa a senha para entrar de novo quando a sessão cai.
 - **O robô nunca é disfarçado.** Se uma casa barra navegador controlado por programa, ela passa para a extensão no Chrome do Lucas, como a Stake.
@@ -20,7 +20,7 @@ Três coletores gratuitos gravam no mesmo Firestore, e tudo o que o monitor most
 
 &#91;embedded content: fluxo do monitor · 4 fontes, 4 coletores, 1 banco\]
 
-O app já escuta o Firestore em tempo real, então a ficha gravada por qualquer coletor aparece sozinha. Os alertas saem do próprio coletor no PC, logo depois de cada verificação, e o resumo por período e as apostas em aberto saem quando o Lucas pede (/historico e /abertas no bot, respondidos pelo PC). O GitHub Actions cuida só do aviso de robô parado, que precisa funcionar com o PC desligado; quem chama o GitHub nos horários é o cron-job.org.
+O app já escuta o Firestore em tempo real, então a ficha gravada por qualquer coletor aparece sozinha. Os alertas das leituras saem do próprio coletor no PC, logo depois de cada verificação. O que precisa funcionar com o PC desligado fica na **Central no Cloudflare** (desde 6/dez/2026): o bot (/historico, /abertas, /saldo, /resumo e os botões dos avisos de saldo), o aviso de coletor parado e o relatório semanal de saldo. Antes disso o bot rodava no PC e o aviso de parado no GitHub Actions, chamado pelo cron-job.org; os dois saíram.
 
 ## Modelo de dados no Firestore
 
@@ -55,7 +55,7 @@ Regras de gravação:
 
 ### Sem lixeira e juntar duplicadas (5/dez/2026, pedido do Lucas)
 
-- **O app não tem mais lixeira.** Toda exclusão é de vez e sempre com uma confirmação que diz o que sai e que não dá para desfazer (ícone da lista, botão "Excluir" da ficha, "Excluir" da seleção em lote e "Excluir todo o histórico", que continua pedindo EXCLUIR e baixando o backup antes). Na nuvem, a ficha é apagada e ganha um registro de exclusão (`tombstones/{id}`), para os outros aparelhos e a cópia do bot apagarem também. O campo `deletedAt` não é mais usado: ficha com ele (lixeira antiga num aparelho, ou marcada por um aparelho com o app antigo) é tratada como excluída e, se estiver na nuvem, o app apaga de vez.
+- **O app não tem mais lixeira.** Toda exclusão é de vez e sempre com uma confirmação que diz o que sai e que não dá para desfazer (ícone da lista, botão "Excluir" da ficha, "Excluir" da seleção em lote e "Excluir todo o histórico", que continua pedindo EXCLUIR e baixando o backup antes). Na nuvem, a ficha é apagada e ganha um registro de exclusão (`tombstones/{id}`), para os outros aparelhos apagarem também. O campo `deletedAt` não é mais usado: ficha com ele (lixeira antiga num aparelho, ou marcada por um aparelho com o app antigo) é tratada como excluída e, se estiver na nuvem, o app apaga de vez.
 - **Lixeira antiga apagada:** as 4.139 fichas que estavam na lixeira do Firestore (4.123 do histórico antigo excluído em novembro e 16 de dezembro, entre elas as 10 `ext-stake-*` duplicadas de 30/nov) foram apagadas de vez em 5/dez/2026, com o OK do Lucas e sem backup (pedido dele), pelo `robo/esvaziar-lixeira.ps1 -Aplicar` (`monitor/esvaziar-lixeira.mjs`; sem `-Aplicar` só conta, por casa e por mês). Sem registro de exclusão: os aparelhos tiram a lixeira guardada neles ao abrir o app novo, e os coletores já sabiam dessas apostas pelo `monitor/state` (as duplicadas da Stake apontam para as fichas do Lucas; as outras viram "apagada" na próxima mudança de status). Ficaram **202 fichas**: o histórico inteiro passou de ~4,3 mil para ~200 leituras.
 - **Juntar duplicadas:** continua só com o OK do Lucas, mas a ficha que sai é **excluída de vez**. Ferramenta: `robo/juntar-duplicadas.ps1 -Apagar <id>,<id> -Manter <id>,<id>` (pares na ordem). Sem `-Aplicar` mostra a prévia (as duas fichas, o que a que fica recebe e o estado que muda); mostrar ao Lucas e só rodar com `-Aplicar` depois do OK. Em cada par (`monitor/juntar-duplicadas.mjs`):
   - se a que sai é a ligada à casa (`extId`) e a que fica não é, a que fica recebe `extId`, `account`, `orig`, stake exata, odd, resultado (casa ainda pendente e o Lucas já com resultado: fica o dele) e cashout, com o lucro refeito; evento, mercado, data, banca, tipster, origem e observação continuam os dela;
@@ -64,7 +64,7 @@ Regras de gravação:
   - o `monitor/state` passa a apontar a aposta da casa para a ficha que ficou (a próxima leitura atualiza ela e não recria a outra);
   - recusa o par, sem gravar nada, se uma ficha não existe, se é a mesma, se aparece em dois pares, se as casas são diferentes ou se as duas estão ligadas a apostas diferentes na casa;
   - lê só as fichas dos pares e o `monitor/state`. Rodar fora de uma leitura (a leitura grava o estado da conta inteiro no fim).
-- **Registros de exclusão limpos depois de 30 dias.** Pergunta do Lucas: dá para apagar os `tombstones` depois que todos os aparelhos sincronizarem? Sim, e não precisa saber quais aparelhos existem: (1) o app só pede "o que mudou" até 7 dias depois do último download completo (passou disso, inclusive ao voltar para um app aberto há semanas, ele baixa tudo), e o download completo não usa registros de exclusão (compara com a lista do que já estava na nuvem); (2) a cópia do bot relê tudo a cada 7 dias; (3) os coletores lembram as apostas pelo `monitor/state` (`|-` = ficha apagada) e só dependeriam do registro se esse estado se perdesse (aí as casas da extensão e a 4casters começam por simulação). Então, a cada download completo, o app apaga até 400 registros com mais de 30 dias (`cb.pruneTombstones`, `TOMBSTONE_KEEP_MS`). Em 5/dez/2026 havia 22 registros, 16 com mais de 30 dias. Registro velho não gasta leitura (as consultas só pedem os recentes): a limpeza é arrumação, não economia.
+- **Registros de exclusão limpos depois de 30 dias.** Pergunta do Lucas: dá para apagar os `tombstones` depois que todos os aparelhos sincronizarem? Sim, e não precisa saber quais aparelhos existem: (1) o app só pede "o que mudou" até 7 dias depois do último download completo (passou disso, inclusive ao voltar para um app aberto há semanas, ele baixa tudo), e o download completo não usa registros de exclusão (compara com a lista do que já estava na nuvem); (2) a cópia das fichas do bot do PC relia tudo a cada 7 dias (o bot do PC saiu em 6/dez/2026; a Central não guarda cópia); (3) os coletores lembram as apostas pelo `monitor/state` (`|-` = ficha apagada) e só dependeriam do registro se esse estado se perdesse (aí as casas da extensão e a 4casters começam por simulação). Então, a cada download completo, o app apaga até 400 registros com mais de 30 dias (`cb.pruneTombstones`, `TOMBSTONE_KEEP_MS`). Em 5/dez/2026 havia 22 registros, 16 com mais de 30 dias. Registro velho não gasta leitura (as consultas só pedem os recentes): a limpeza é arrumação, não economia.
 - Testes: `tests/e2e.py` (confirmação, cancelar não apaga, exclusão de vez pela ficha, pela lista e em lote, lixeira antiga some ao abrir), `tests/sincronizacao.py` (lixeira da nuvem apagada lá, excluída em outro aparelho sai, ficha que nunca subiu sobe, limpeza dos registros, volta depois de 8 dias baixa tudo), `monitor/test/juntar.test.mjs` e os testes do emulador (`deleteBet`, `trashedBets`).
 
 ## Coletores por casa
@@ -84,14 +84,14 @@ Cada casa a que você der acesso vira uma conta em `settings/monitor`, com o seu
 | MyStake | Extensão no Chrome do Lucas (2.2.0, `mystake-pagina.js` no quadro de esportes copia a resposta do `gethistory`; `mystake.js` na janela principal; `monitor/mystake-leitor.mjs`) | Sim (topo da página) | Sim (3/dez/2026) |
 | 1win | Extensão no Chrome do Lucas (2.3.0, `onewin-pagina.js` copia a lista do servidor de esportes `api-gateway.top-parser.com` e o saldo do próprio site; `monitor/onewin-leitor.mjs`). Sem API oficial | Sim (resposta do saldo) | Sim (4/dez/2026) |
 | ~~Marathonbet~~ | **Saiu do monitor em 5/dez/2026** (conta restrita a saques): sem aprendizado nem permissão do site; fichas antigas mantidas | — | — |
-| Qualquer casa nova | API, se houver; senão, robô; se barrar robô, extensão | Actions ou PC | Sim |
+| Qualquer casa nova | API, se houver; senão, robô; se barrar robô, extensão | PC | Sim |
 | Casa ainda sem coletor | Print do bilhete + IA | App (celular ou PC) | Sim |
 
 ### Cloudbet: API oficial, pelo PC
 
 - A chave de Trading da Cloudbet dá acesso ao status e ao histórico das apostas. Ela só sai para conta com depósito (o equivalente a 10 EUR), o que quem já aposta lá cumpre. [Fonte](https://sportsapis.dev/apis/cloudbet)
 - `monitor/cloudbet.mjs` (Node) roda **no PC do Lucas**, pela tarefa "GestaoApostas - Coletor Cloudbet" (a cada 30 min e ao entrar no Windows): busca o histórico recente e o saldo, compara com `monitor/state` e grava só o que mudou.
-- Começou no GitHub Actions (a cada 15 min), mas a Cloudbet recusa os servidores do GitHub (HTTP 403). O job `cloudbet` saiu do `monitor.yml` em 3/dez/2026; o segredo `CLOUDBET_API_KEY` do GitHub não é mais usado (pode ser apagado).
+- Começou no GitHub Actions (a cada 15 min), mas a Cloudbet recusa os servidores do GitHub (HTTP 403). O job `cloudbet` saiu do `monitor.yml` em 3/dez/2026 (o `monitor.yml` inteiro saiu em 6/dez/2026); o segredo `CLOUDBET_API_KEY` não existe mais no GitHub. O coletor só entra pelo login do app (o caminho pela conta de serviço saiu em 6/dez/2026).
 - **Nome do mercado em "molde" (4/dez/2026, pedido do Lucas):** em alguns mercados (ex.: MMA, "Winning method") a Cloudbet manda o nome da seleção como modelo, com o time por preencher: `outcome=%7B%7Bhome%7D%7D%20by%20ko` (= "{{home}} by ko"). O leitor agora monta o texto (`nomeDaSelecao()` no `cloudbet.mjs`): tira o `outcome=`, decodifica e troca `{{home}}`/`{{away}}` pelos times do jogo (e outras chaves pelos parâmetros do mercado). Não deu para montar → usa o nome do mercado pela chave (`marketLabel()`), como antes. Ficha que já entrou assim: `robo/corrigir-mercados.ps1` (sem `-Aplicar` só mostra; com `-Aplicar` guarda o backup `{id: mercado antigo}` em `%LOCALAPPDATA%\GestaoApostas\backup-mercados-<data>.json` e grava só `market` e `updatedAt`), pelo `monitor/corrigir-mercados.mjs` (`consertarMercado()` com os times da própria ficha; só fichas da Cloudbet sem `deletedAt`, lidas pelo nome da casa, sem ler o histórico inteiro). Na prévia de 4/dez/2026 havia 1 ficha (Magomed Tuchalov x Ion Cutelaba: "Winning method: Magomed Tuchalov by ko"); o Lucas autorizou; o primeiro `-Aplicar` esbarrou na cota de leituras do dia (abaixo, "Custos") e ele rodou de novo às 18h05, já funcionando: 1 mercado corrigido, backup `backup-mercados-20261204-1805.json`. Testes em `monitor/test/coletor.test.mjs`.
 
 ### Stake: extensão no Chrome do Lucas
@@ -112,7 +112,7 @@ Pedido do Lucas: a extensão não lê mais sozinha e a janela "Leitura de aposta
   - Página aberta por ele sem apostas (fora da conta, sem login) não muda nada, não acende o "!" e não manda aviso.
 - **Botão "Ler todas as casas agora"** (janelinha da extensão): abre **uma aba no fundo** (o Lucas continua onde estava), lê as casas uma de cada vez (Stake: em aberto e depois encerradas; Duel; Weiss; Betrebels; Melbet, se o endereço já foi escolhido), no máximo 1,5 min por casa, e **fecha a aba no fim**. "Abrir só a ..." abre a casa numa aba na frente e deixa aberta (para rolar a lista, mudar as datas, abrir apostas: o que chegar é lido também).
 - **Atualizando da 1.x:** ao instalar a 2.0 a extensão apaga os alarmes antigos (`leitura`, `leitura-abrir`, `leitura-22h45`), a opção "Ler sozinha" e fecha a janela "Leitura de apostas". Permissões novas: `activeTab` e `scripting` (só para a Melbet, abaixo) e o acesso opcional a sites (o Chrome pergunta, só para o endereço da Melbet que ele escolher).
-- **"Coletor parado" não vale para as casas da extensão:** o aviso do GitHub (`resumo.mjs`, `EXTENSAO`) ignora o estado `stake:`, `duel:`, `weiss:`, `betrebels:`, `melbet:`, `mystake:` e `onewin:` (a `marathonbet:` saiu em 5/dez/2026), mesmo em conta antiga com coletor "robo". Só a Cloudbet e a 4casters (API, a cada 30 min) contam.
+- **"Coletor parado" não vale para as casas da extensão:** o aviso (hoje da Central; `EXTENSAO` no `monitor/relatorios.mjs`) ignora o estado `stake:`, `duel:`, `weiss:`, `betrebels:`, `melbet:`, `mystake:` e `onewin:` (a `marathonbet:` saiu em 5/dez/2026), mesmo em conta antiga com coletor "robo". Só a Cloudbet e a 4casters (API, a cada 30 min) contam.
 - **Login caído:** numa leitura que ele pediu (botão ou "Abrir só a ..."), se a casa estiver sem login, além do "!" no ícone a extensão pede ao programa do PC um aviso no Telegram, **no máximo um por dia e casa** (`login-avisos.json`): "🔑 Betrebels: entre de novo no Chrome…". Página aberta por ele mesmo não avisa (ele já está vendo).
 - O programa do PC é o mesmo (`monitor/stake.mjs`, versão 4); a primeira leitura de cada casa continua sendo simulação.
 - **Betrebels: entrar sozinha (extensão 2.1.0, 3/dez/2026, pedido do Lucas, em teste).** O Chrome dele guarda o usuário e a senha da Betrebels e preenche o formulário de login. Numa leitura que ele pediu, se a Betrebels estiver sem login, a extensão abre o formulário da própria página ("Login" do topo) e aperta o "Login" dele **uma vez por dia no máximo** (`chrome.storage.local.entrouBetrebels`), só se o Chrome já tiver preenchido usuário e senha. Ela nunca digita nada, nunca lê a senha (só confere se o campo não está vazio) e não aperta se houver captcha. Se não der (campos vazios, já tentou hoje, captcha ou continuou sem login 20 s depois), vem o aviso de sempre. Só na Betrebels.
@@ -258,7 +258,7 @@ Pedido do Lucas, em quatro partes. Nada a fazer fora do código além de recarre
   - Primeira leitura de casa nova (simulação): só conta ("N depósitos/saques lidos (registrados ao confirmar)").
   - Telegram: "🏦 Stake principal: depósito +R$ 500,00 (03/12) registrado em Saldo por casa" junto da mensagem da leitura (ou sozinha). Registro do PC e resposta à extensão: só contagens.
   - A conciliação já descontava os depósitos/saques de `settings/houses`; agora eles chegam sozinhos, então o "sobrou/faltou" só aparece para o que a casa não mostra.
-- **Marathonbet saiu do monitor** (conta restrita a saques): sem modo de aprendizado (`aprender-pagina.js`/`aprender.js` apagados; o `instalar-stake.ps1` apaga as cópias e os `aprender-*.json` do PC), sem `marathonbet.com` no manifest, fora da lista do app e do `EXTENSAO` do `resumo.mjs`. Não havia conta dela em Contas monitoradas. As fichas antigas da Marathonbet ficaram como estavam.
+- **Marathonbet saiu do monitor** (conta restrita a saques): sem modo de aprendizado (`aprender-pagina.js`/`aprender.js` apagados; o `instalar-stake.ps1` apaga as cópias e os `aprender-*.json` do PC), sem `marathonbet.com` no manifest, fora da lista do app e do `EXTENSAO` (hoje no `relatorios.mjs`). Não havia conta dela em Contas monitoradas. As fichas antigas da Marathonbet ficaram como estavam.
 - **Cota do Firestore:** por leitura pedida, 1 leitura de `settings/houses` (só se veio transação concluída) e 1 gravação (só o campo `txs`, só quando há lançamento novo); a Cloudbet pelo site grava 1 vez `monitor/state`. Nenhuma ficha lida. Turfe e cassino não leem nada.
 - Testes: `monitor/test/transacoes.test.mjs` (leitores de transações de cada casa, registro sem duplicar, apagado não volta, conferência com turfe e cassino, programa do PC, simulação, Cloudbet pelo site, múltipla da Cloudbet casando, mensagem, `transacoes.js` num documento falso) e as listas de turfe nos testes de cada casa.
 
@@ -295,7 +295,7 @@ Com as apostas chegando sozinhas, o monitor faz três coisas:
 
 1. **Liquida sozinho.** Quando a casa liquida, o coletor troca `result` (win, loss, void, cashout e, quando a casa informa, halfwin/halfloss) e recalcula `profit` com a mesma regra do app (`calcProfit`). Isso cobre, de graça, o que a conferência por IA (`AI_CHECK_ON`) não faz no plano gratuito.
 2. **Confere o saldo de cada conta (fase 6, feita em 4/dez/2026).** A cada leitura de saldo, a variação real (na moeda da casa) é comparada com a variação explicada pelas apostas feitas e liquidadas no período (stake e retorno na moeda da casa, os mesmos de `orig`). Se sobrar diferença acima de meia unidade, sai um alerta de depósito, saque ou aposta sem ficha. Funciona igual em reais e em cripto, sem cotação. Detalhes em "Conciliação de saldo (fase 6)".
-3. **Avisa no Telegram.** Bot próprio criado no @BotFather, só para mandar os avisos. O próprio coletor, no PC, manda logo depois de cada verificação: aposta nova registrada pelo coletor, green ou red, ficha para conferir, diferença de saldo, sessão caída. O resumo de um período (hoje, 7 dias, 30 dias ou tudo) sai quando o Lucas manda /historico ao bot, com o PC ligado (abaixo). Pelo GitHub sai só o aviso de robô parado há mais de 36 h, porque precisa funcionar com o PC desligado. Os limites que o app já tem (`settings/limits`: stopDay, stopWeek, maxStake) valem aqui também: aposta registrada pelo coletor que passa de um limite gera aviso.
+3. **Avisa no Telegram.** Bot próprio criado no @BotFather, só para mandar os avisos. O próprio coletor, no PC, manda logo depois de cada verificação: aposta nova registrada pelo coletor, green ou red, ficha para conferir, diferença de saldo, sessão caída. O resumo de um período (hoje, 7 dias, 30 dias ou tudo), as apostas em aberto e o saldo saem quando o Lucas pede ao bot, mesmo com o PC desligado, e o aviso de coletor parado há mais de 36 h sai sozinho: tudo isso pela Central no Cloudflare (abaixo). Os limites que o app já tem (`settings/limits`: stopDay, stopWeek, maxStake) valem aqui também: aposta registrada pelo coletor que passa de um limite gera aviso.
 
 ## Histórico pelo Telegram (/historico, 3/dez/2026)
 
@@ -304,13 +304,11 @@ Pedido do Lucas: em vez do resumo automático das 23h, pedir o resumo quando qui
 - **Como usa:** manda `/historico` ao bot (@BetinhoGDABot). O bot responde com os botões **Hoje**, **Semana**, **30 dias** e **Tudo**. Cada toque manda o resumo do período, já com os quatro botões embaixo para pedir outro.
 - **Períodos** (fuso de Brasília, iguais à Análise do app): Hoje; Semana = **últimos 7 dias** (igual ao "7 dias" da Análise, para os números baterem); 30 dias = últimos 30 dias; Tudo = desde a primeira ficha.
 - **O que vem:** número de apostas (green, red, devolvida, cashout, em aberto), lucro em R$ e u, ROI (lucro ÷ stake das liquidadas), acerto (greens ÷ greens + reds, meio green conta como green; devolvida e cashout ficam fora, como no app), em aberto (quantas e quanto está em jogo, R$ e u) e fichas para conferir. Depois, **por casa**: apostas, lucro R$ e u, ROI, acerto, em aberto e para conferir, da casa com mais apostas para a com menos. Ficha com `deletedAt` (lixeira antiga) não entra. Se houver fichas para conferir fora do período, um rodapé diz quantas há no app inteiro. Com mais de uma banca, cada banca vem separada (cada uma tem a sua unidade). Mensagem grande é cortada em "… (continua no app)".
-- **Quem responde:** o PC (`monitor/bot.mjs`), com a tarefa **"GestaoApostas - Bot do Telegram"** (`robo/instalar-bot.ps1`): liga ao entrar no Windows e é conferida a cada 5 min (se o bot caiu, liga de novo; se está ligado, não abre outro), sem limite de tempo, sem janela (`conhost --headless`), só com o Lucas logado. O bot fica com uma conexão aberta com o Telegram esperando mensagem (`getUpdates` com espera de 50 s, em laço); não precisa de servidor nem de porta aberta. Com o PC desligado ou dormindo, ninguém responde.
-- **Só para o Lucas:** só atende mensagem e toque vindos do chat guardado no Gerenciador de Credenciais (conversa privada, mesmo remetente). Qualquer outra pessoa é ignorada, sem resposta. `setMyCommands` com `scope: chat` põe o /historico no menu "/" só na conversa dele.
-- **PC desligado:** comando com mais de 5 min (mandado com o PC desligado) não é respondido, para não chegar resposta fora de hora; toque em botão que estava na fila quando o bot ligou também não.
-- **Dados:** entra com o login do app (API REST, as regras valem) a cada pedido e **só lê**: `settings/banks` (unidades pela regra do app, `unitValueAt`), as fichas do período (`betsBetweenDates`; "Tudo" = `allBets`, uma consulta) e `betsToReview`.
-- **Segredos:** o Node lê o login do app e o Telegram pelo `robo/segredos.ps1` (Gerenciador de Credenciais → só na memória do processo). Registro `bot.log` só com o período pedido e contagens ("Histórico enviado (Semana, 12 apostas)."). Trava `bot.trava` (número do processo): um bot por PC, porque dois programas lendo o mesmo bot brigam pelas mensagens. Trava de antes de o PC ligar ou de processo morto não vale.
-- **Instaladores:** o `telegram.ps1` para o bot enquanto procura o chat (instalador com `-TrocarTelegram`) e religa no fim. `desinstalar-bot.ps1` tira a tarefa e o comando do menu; os outros desinstaladores preservam o login e o Telegram enquanto o bot estiver instalado.
-- Testes: `monitor/test/bot.test.mjs` (períodos, contas iguais às do app, mensagem, só o chat do Lucas, comando antigo, app fora do ar, laço com falha de rede, trava, nada é gravado).
+- **Quem responde:** desde 6/dez/2026, a **Central no Cloudflare** (abaixo), pelo webhook do bot, mesmo com o PC desligado. De 3 a 6/dez/2026 respondia o PC (`monitor/bot.mjs`, tarefa "GestaoApostas - Bot do Telegram", `getUpdates` em laço), só com o PC ligado; saiu quando o bot passou para a Central.
+- **Só para o Lucas:** só atende mensagem e toque vindos do chat dele (conversa privada, mesmo remetente, `TELEGRAM_CHAT_ID`). Qualquer outra pessoa é ignorada, sem resposta. `setMyCommands` com `scope: chat` põe os comandos no menu "/" só na conversa dele.
+- **Mensagem atrasada:** comando com mais de 5 min não é respondido, para não chegar resposta fora de hora.
+- **Dados:** só lê. Hoje/Semana/30 dias: `settings/banks` (unidades pela regra do app, `unitValueAt`), as fichas do período (`betsBetweenDates`) e `betsToReview`. "Tudo" sai das somas e contagens do Firestore, sem ler o histórico (ver "Central no Cloudflare").
+- Mensagens em `monitor/relatorios.mjs` (o mesmo texto do bot do PC); testes em `central/test/central.test.mjs`.
 
 ### Apostas em aberto (/abertas, 4/dez/2026)
 
@@ -319,11 +317,12 @@ Pedido do Lucas: ver as apostas pendentes e quanto está em jogo.
 - **Como usa:** manda `/abertas` ao bot, ou toca no botão **Em aberto**, que agora fica embaixo dos botões do /historico (e embaixo de cada resumo). O comando aparece no menu "/" da conversa dele.
 - **O que vem:** quantas apostas estão em aberto, o total **em jogo** (R$ e u) e o **retorno possível** (stake × odd, R$ e u). Depois, **por casa** (a com mais apostas primeiro; quanto está em jogo nela) e, em cada casa, cada aposta pela data do jogo: data ("Hoje", "Amanhã" ou dd/mm), jogo, mercado @ odd e as **unidades apostadas** (na mesma tarde o Lucas pediu para tirar da linha de cada aposta a stake e o retorno em reais; os totais do topo e de cada casa continuam). Ficha com o selo "conferir" leva ⚠️. Com mais de uma banca, cada banca tem os seus totais (cada uma tem a sua unidade) e o topo mostra o total geral em R$. Ficha com `deletedAt` (lixeira antiga) não entra.
 - **Lista grande:** vai em várias mensagens (até 5, sem partir uma aposta ao meio); os botões vão na última. Se nem 5 bastarem, a última termina em "… e mais N apostas em aberto: veja no app".
-- **Só para o Lucas** e **só lê**, como o /historico (mesmo chat, mesmo login do app). Lê `settings/banks` e as fichas com `result = pendente` (`openBets()`, uma consulta, nas duas lojas: `firestore-rest.mjs` e `firestore.mjs`). Registro `bot.log`: "Em aberto enviado (N apostas)."
-- **Para valer no PC:** os arquivos novos do `monitor/` vão para `%LOCALAPPDATA%\GestaoApostas\monitor` (instalador ou cópia) e o bot é reiniciado (o comando novo entra no menu "/" quando o bot liga).
-- Testes: `monitor/test/bot.test.mjs` (lista e totais, `deletedAt` e liquidadas fora, várias bancas, várias mensagens, botão, só o chat do Lucas, app fora do ar) e `monitor/test/emulador-rest.test.mjs` (a consulta das pendentes com as regras do Firestore).
+- **Só para o Lucas** e **só lê**, como o /historico. Lê `settings/banks` e as fichas com `result = pendente` (`openBets()`, uma consulta), com o cache de 10 min da Central.
+- Testes: `central/test/central.test.mjs` e `monitor/test/emulador-rest.test.mjs` (a consulta das pendentes com as regras do Firestore).
 
-## Aviso de coletor parado: cron-job.org (3/dez/2026)
+## Aviso de coletor parado: cron-job.org (3 a 6/dez/2026, histórico)
+
+- **Saiu em 6/dez/2026:** o aviso passou para a Central no Cloudflare (Cron Triggers). O `monitor.yml` foi apagado do repositório e o Lucas apagou a tarefa do cron-job.org, a chave do GitHub que ela usava e os segredos do monitor no GitHub. O resto desta seção fica só como registro.
 
 - **O que aconteceu:** o agendamento do GitHub (`schedule` no `monitor.yml`) **nunca disparou** neste repositório. De 1/dez (workflow criado) a 3/dez/2026 a lista de execuções tem só as 2 rodadas à mão: nenhuma das ~40 do coletor de 15 min (antes de ser desligado), nenhum resumo das 23h, nenhuma checagem de parado. O workflow está ativo, o repositório é público e não é fork, os commits são do Lucas e o disparo à mão funciona. O GitHub não garante o agendamento e não mostra erro; não há conserto confiável do nosso lado.
 - **Solução:** o **cron-job.org** (gratuito) chama a API do GitHub nos horários, como o botão "Run workflow":
@@ -336,22 +335,29 @@ Pedido do Lucas: ver as apostas pendentes e quanto está em jogo.
 
 ## Central no Cloudflare: bot, agendamentos e conector
 
-**Situação (6/dez/2026): pronta e testada sem internet e no emulador, ainda não instalada.** Primeiro roda em **modo de
-teste**, com um segundo bot (só de teste); o bot de verdade, o bot do PC, o `monitor.yml` e o cron-job.org continuam
-como estão até o Lucas confirmar. Passo a passo de instalação e de teste: `central/LEIA-ME.md`.
+**Situação: em produção desde 6/dez/2026.** O bot de verdade (@BetinhoGDABot) responde pela Central, depois do modo de
+teste com um segundo bot (@betinhoteste_bot, hoje sem webhook: desligado). Passo a passo de instalação, teste e
+manutenção: `central/LEIA-ME.md`.
 
-- **Por quê:** com o PC desligado o bot não responde (o /historico roda no PC), e o agendamento do GitHub nunca disparou
-  (por isso o cron-job.org). Um Worker do Cloudflare no plano grátis faz tudo o que não depende do PC, num lugar só.
+- **Por quê:** com o PC desligado o bot não respondia (o /historico rodava no PC), e o agendamento do GitHub nunca
+  disparou (por isso o cron-job.org). Um Worker do Cloudflare no plano grátis faz tudo o que não depende do PC, num lugar só.
 - **Fica no PC:** coletores da Cloudbet e da 4casters, a extensão do Chrome e o programa que grava as leituras, e os
   avisos imediatos das leituras (aposta nova, green/red, conferir, "Saldo não bate").
 - **Vai para o Cloudflare** (`central/`): os comandos do bot por webhook (/historico com Hoje/Semana/30 dias/Tudo,
   /abertas e o botão "Em aberto", /saldo, /resumo, /semanal, /parado), os botões Depósito/Saque/Bônus/Ignorar dos avisos
   de saldo, o relatório semanal de saldo (domingo 21h), o aviso de coletor parado e o resumo do dia (23h, **desligado**;
   liga e desliga pelo /resumo).
-- **Vai sair (só depois do OK do Lucas):** `.github/workflows/monitor.yml` (resumo, coletor parado e o `manter-ativo`,
-  que só existe para o agendamento dele), a tarefa do cron-job.org e o token do GitHub que ela usa, os segredos do
-  GitHub que só o monitor usava, e a escuta de comandos do PC (`monitor/bot.mjs`, tarefa "GestaoApostas - Bot do
-  Telegram"): com o webhook, o `getUpdates` do PC daria erro 409, então o PC passa a só mandar os avisos das leituras.
+- **Saiu (6/dez/2026, com o OK do Lucas):**
+  - do repositório: `.github/workflows/monitor.yml` (aviso de parado, resumo e o `manter-ativo`, que só existia para o
+    agendamento dele), `monitor/bot.mjs`, `copia.mjs` (cópia das fichas do bot), `resumo.mjs`, `firestore.mjs` (acesso
+    com a conta de serviço; o `monitor/` ficou sem dependências), `robo/instalar-bot.ps1` e `desinstalar-bot.ps1`
+    (rodado hoje, apagaria o menu "/" que a Central pôs no bot);
+  - do PC: a tarefa "GestaoApostas - Bot do Telegram" e as sobras (`bot.log`, `bot.trava`, `fichas-bot.json` e as
+    cópias dos arquivos acima; os instaladores dos coletores apagam essas cópias se acharem);
+  - nas contas do Lucas (feito por ele): a tarefa do cron-job.org, a chave do GitHub que ela usava, os segredos
+    `FIREBASE_UID`, `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID` do GitHub (`CLOUDBET_API_KEY` já não existia) e o papel
+    "Usuário do Cloud Datastore" da conta de serviço `github-apostas`, que agora só publica o site.
+  - Com o webhook ligado, o `getUpdates` do PC daria erro 409: o PC só manda os avisos das leituras.
 
 ### Como funciona
 
@@ -398,7 +404,9 @@ como estão até o Lucas confirmar. Passo a passo de instalação e de teste: `c
   Lançamento `{id:'bot-<aviso>-<ação>', house, type:'dep'|'saq'|'bonus', amount (R$ pela cotação do aviso), date,
   account, source:'bot', orig?}`. O app ganhou o tipo **Bônus** em Saldo por casa (soma com os depósitos; etiqueta
   "pelo bot"). No modo de teste nada é gravado (só "🧪 Teste: gravaria …"); `/teste_saldo` mostra um aviso de exemplo
-  que vive só no KV. Os botões nos avisos que o PC manda entram junto com a troca para o bot de verdade.
+  que vive só no KV. Os avisos "Saldo não bate" que o PC manda trazem os mesmos botões (`tecladoDaColeta` no
+  `avisos.mjs`, com o `avisoId` que o `conciliar()` devolve); se o Telegram estiver fora do ar, os botões esperam na
+  fila junto com a mensagem.
 - **Agendamentos** (Cron Triggers, UTC; 3 dos 5 grátis): `41 0,12,18 * * *` coletor parado (9h41, 15h41, 21h41), `0 0
   * * MON` semanal (domingo 21h), `0 2 * * *` resumo do dia (23h; sai só se ligado). Coletor parado: mesma regra de
   antes (Cloudbet e 4casters sem ler há mais de 36 h; repete a cada 24 h), mas quem já foi avisado fica no KV
@@ -414,8 +422,17 @@ como estão até o Lucas confirmar. Passo a passo de instalação e de teste: `c
   `agenda.mjs`, `firebase.mjs`, `kv.mjs`), sem dependências, reaproveitando do `monitor/`: `formato.mjs` (Telegram e
   formatos, saiu do `avisos.mjs`), `relatorios.mjs` (mensagens do /historico, /abertas, resumo e parado, saíram do
   `bot.mjs` e do `resumo.mjs`), `comum.mjs`, `conciliacao.mjs` (`chaveMoeda`) e `firestore-rest.mjs` (novos:
-  `refreshLogin`, `aggregate`, `queryOrdered`, `docWithTime`, `setHouseTxsIfUnchanged`, `balances`). O PC continua
-  usando os mesmos arquivos (os antigos reexportam). `wrangler.toml` (o instalador escreve o id do KV; não é segredo).
+  `refreshLogin`, `aggregate`, `queryOrdered`, `docWithTime`, `setHouseTxsIfUnchanged`, `balances`). O PC usa os
+  mesmos arquivos (o `avisos.mjs` reexporta o `formato.mjs`). `wrangler.toml` (o instalador escreve o id do KV; não é segredo).
+- **Trocar de bot (instalador):** o Cloudflare leva alguns segundos para usar um segredo novo. O `/admin/ligar` recebe
+  o nome do bot esperado e responde 409, sem mexer no webhook, se ainda estiver com o anterior; o instalador tenta de
+  novo a cada 10 s. O `getMe` do instalador tenta até 4 vezes (o Telegram às vezes não responde de primeira). Na
+  primeira troca para o bot de verdade (6/dez/2026), sem isso, a Central ligou de novo o bot de teste (o webhook dele
+  foi tirado à mão) e o instalador parou uma vez no `getMe`.
+- **No PC, com o bot na Central:** o `telegram.ps1` (`-TrocarTelegram` dos instaladores) não procura o chat de um bot
+  ligado na Central (o `getUpdates` daria 409): explica e não muda nada; se trocar para outro bot, lembra de rodar
+  `instalar-central.ps1 -Producao`. Os desinstaladores dos coletores mantêm o login do app e o Telegram no Gerenciador
+  de Credenciais enquanto existir `%LOCALAPPDATA%\GestaoApostas\central.json` (o instalador da Central usa os dois).
 - **Testes:** `central/test/central.test.mjs` (Firestore em memória que recusa soma sem o índice do
   `firestore.indexes.json`; "Tudo" igual às contas do app; limite de 50 pedidos; cache; só o chat do Lucas; webhook sem
   segredo = 401; rotas admin; botões de saldo com cópia e precondição; modo de teste sem gravar; parado; semanal; resumo
@@ -426,15 +443,14 @@ como estão até o Lucas confirmar. Passo a passo de instalação e de teste: `c
 
 O repositório é público: qualquer um pode ver o código, mas os segredos e os dados ficam fora dele.
 
-- **Segredos só em GitHub Secrets:** `CLOUDBET_API_KEY`, `FIREBASE_SERVICE_ACCOUNT`, `FIREBASE_UID`, `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`. Nunca no código, no `index.html` ou em `settings/`.
-- **No PC, segredos só no Gerenciador de Credenciais do Windows:** a chave da Cloudbet, o login do app do coletor no PC e o token do bot do Telegram (os alertas e o /historico saem do PC). O Lucas digita no instalador; os registros locais (`cloudbet.log`, `bot.log`…) também só têm contagens.
-- **O bot só responde ao Lucas.** O /historico e o /abertas só são atendidos quando a mensagem vem do chat guardado no PC (conversa privada, mesmo remetente); o resto é ignorado sem resposta. O bot só lê o Firestore e os comandos aparecem no menu "/" só na conversa dele.
-- **Chave do cron-job.org:** fine-grained, só do repositório `gestao-de-apostas`, só com "Actions: Read and write". Com ela dá para disparar ou cancelar execuções do workflow, e mais nada: não lê os segredos nem mexe no código. Fica só no cron-job.org (o Lucas cola lá; nunca no chat nem no repositório).
-- **Logs do Actions também são públicos.** Os scripts não imprimem valores, eventos, saldos nem IDs, só contagens ("2 novas, 1 liquidada").
-- **O workflow dispara só por agenda, à mão ou pela API com a chave do Lucas** (`schedule` e `workflow_dispatch`; o cron-job.org usa a API), nunca por pull request. Assim, um fork não chega aos segredos.
-- **Conta de serviço só com o necessário.** A `github-apostas` foi criada só para o GitHub, com 3 papéis: Usuário do Cloud Datastore (gravar no Firestore), Administrador do Firebase Hosting e Leitor de chaves de API (publicar o site a cada mudança na `main`). O JSON fica só no GitHub Secrets e a cópia baixada é apagada. Se vazar, revogar a chave no console e gerar outra.
-- **Regras do Firestore primeiro** (pendência 3 do CLAUDE.md): cada usuário só lê e grava `users/{uid}/**`. A conta de serviço passa por cima das regras; o robô, não.
-- **App Check:** se a exigência for aplicada no Firestore, o robô para de gravar. A exigência fica só no AI Logic.
+- **Segredos fora do código:** no GitHub Secrets só fica `FIREBASE_SERVICE_ACCOUNT`, para publicar o site (os do monitor foram apagados em 6/dez/2026). Na Central, segredos do Cloudflare (`wrangler secret bulk`): token do bot, chat, chave do webhook e o token de renovação do login do app. Nunca no código, no `index.html` ou em `settings/`.
+- **No PC, segredos só no Gerenciador de Credenciais do Windows:** a chave da Cloudbet, o login do app do coletor no PC, o token do bot do Telegram (os alertas das leituras saem do PC) e a chave das rotas de instalação da Central. O Lucas digita no instalador; os registros locais (`cloudbet.log`, `stake.log`…) também só têm contagens.
+- **O bot só responde ao Lucas.** A Central só aceita pedido do Telegram com o cabeçalho secreto do webhook e só atende mensagem do chat do Lucas (conversa privada, mesmo remetente); o resto é ignorado sem resposta. Os comandos só leem; só os botões de saldo gravam, depois de confirmar e com cópia antes. Os comandos aparecem no menu "/" só na conversa dele.
+- **Registros sem valores.** Os logs do Actions (publicação do site) são públicos; os registros dos coletores e da Central também só têm contagens ("2 novas, 1 liquidada"), nunca valores, eventos, saldos ou IDs.
+- **O workflow do site dispara só por push na `main` ou à mão**, nunca por pull request. Assim, um fork não chega aos segredos.
+- **Conta de serviço só com o necessário.** A `github-apostas` foi criada só para o GitHub e, desde 6/dez/2026, tem 2 papéis: Administrador do Firebase Hosting e Leitor de chaves de API (publicar o site a cada mudança na `main`). O papel Usuário do Cloud Datastore (gravar no Firestore) saiu junto com o aviso pelo GitHub: nenhuma automação entra no Firestore com chave de administrador. O JSON fica só no GitHub Secrets e a cópia baixada é apagada. Se vazar, revogar a chave no console e gerar outra.
+- **Regras do Firestore primeiro** (pendência 3 do CLAUDE.md): cada usuário só lê e grava `users/{uid}/**`. Todas as automações (PC e Central) entram com o login do Lucas, então as regras valem para elas.
+- **App Check:** se a exigência for aplicada no Firestore, o PC e a Central param de ler e gravar. A exigência fica só no AI Logic.
 - **A chave de Trading da Cloudbet também permite apostar.** O coletor usa só os endpoints de leitura (histórico, status e saldo). Só o módulo opcional de apostas automáticas usa o de apostar.
 - **Sessões e senhas das casas ficam só no PC.** As sessões ficam na pasta de perfil do robô; as senhas, se o Lucas quiser salvar, no Gerenciador de Credenciais do Windows. Nada disso vai para o repositório, o Firestore ou o GitHub.
 - **A extensão só lê.** Ela não tem acesso fixo a sites (sem `host_permissions` nem `tabs`: não vê os endereços das abas). Permissões (2.0): `nativeMessaging`, `storage`, `alarms` (só o prazo de cada casa na leitura pedida), `activeTab` (o endereço da aba em que o Lucas tocou "Usar esta aba como Melbet") e `scripting` (só para registrar os leitores da Melbet nesse endereço; nenhum `executeScript`). O acesso a outro site é opcional e o Chrome pergunta ao Lucas: só o endereço da Melbet que ele escolher. A política dela bloqueia qualquer conexão (`connect-src 'none'`) e os leitores só rodam em `stake.com/*my-bets/sports*`, `duel.com`, `weiss.bet`, `betrebels.com`, no endereço da Melbet escolhido, em `mystake.com`, em `1win.com` e, nas páginas de transações abertas pela leitura pedida, `transacoes-pagina.js`/`transacoes.js` nessas casas e em `www.cloudbet.com` (5/dez/2026; a Marathonbet saiu); na stake.com toda roda só o vigia, que olha o endereço da aba e mais nada). Na Duel e na Weiss, o trecho de dentro da página só observa as respostas que a página recebeu (não pede nada, não muda pedido nem resposta), e os únicos cliques são nos filtros da própria lista de apostas ("All" na Duel; "Processado" e "Aberto" na Weiss; "Settled" e "Open" na Betrebels), só quando a página foi aberta pela extensão ("Ler todas as casas agora" ou "Abrir só a ..."). Na Melbet, nenhum clique. Na MyStake, nenhum clique na lista; só o "Log in" do topo, que abre o formulário, numa leitura pedida sem login. Na página aberta pelo Lucas, nenhum clique: só o que a página mostrar (na Stake pelo menu do site, a aba dele é recarregada uma vez, como um F5). Nas páginas de transações, só copiam as respostas de transações e tiram carteira e cadastro antes de mandar; cliques só na aba de pagamentos da Betrebels e no perfil → "Transaction history" da 1win. Não guarda senha nem sessão: usa o login que já está no Chrome. Só ela (ID fixo pela chave do manifest) pode chamar o programa do PC.
@@ -453,7 +469,7 @@ O monitor usa cerca de 1% das cotas diárias do Firestore. O que mais lê contin
 | --- | --- | --- |
 | App: download completo | todas as fichas (~4,3 mil) a cada 24 h em cada aparelho | a cada **7 dias** por aparelho, no primeiro uso ou pelo botão **"Baixar tudo de novo"** (Banca e dados → Sincronização na nuvem); no resto, só o que mudou, com folga de 10 min para relógios diferentes (`FULL_SYNC_INTERVAL_MS`, `SYNC_MARGIN_MS`) |
 | App: ao voltar para a aba | configurações + o que mudou (~7 leituras) a cada 30 s de troca de foco | com o tempo real ligado, no máximo a cada **5 min** (sem ele, 30 s) |
-| Bot: "Tudo" e os outros botões | "Tudo" relia o histórico inteiro a cada toque | **cópia das fichas no PC** (`monitor/copia.mjs`, `fichas-bot.json`): o primeiro "Tudo" lê inteiro; depois, cada pedido busca só o que mudou (`betsUpdatedSince` e `tombstonesSince`, 2 consultas) e responde da cópia; relê inteira a cada 7 dias. Antes do primeiro "Tudo", os outros botões usam as consultas filtradas |
+| Bot do PC (até 6/dez/2026): "Tudo" e os outros botões | "Tudo" relia o histórico inteiro a cada toque | **cópia das fichas no PC** (`monitor/copia.mjs`, `fichas-bot.json`): o primeiro "Tudo" lê inteiro; depois, cada pedido busca só o que mudou (`betsUpdatedSince` e `tombstonesSince`, 2 consultas) e responde da cópia; relê inteira a cada 7 dias. Antes do primeiro "Tudo", os outros botões usam as consultas filtradas |
 | Coletores: casar aposta nova | lia todas as fichas entre o dia da primeira e o da última aposta nova | só os dias das apostas (data da aposta e do jogo, ±1 dia), em faixas (`faixasDeDias`/`fichasDosDias` no `comum.mjs`) |
 | Extensão: simulação da primeira leitura | cada página que chegava relia tudo (MyStake: 10 vezes) | o que a simulação leu fica no PC por 15 min (`monitor/cache.mjs`, `cache-<casa>.json`); a leitura que grava lê fresco e apaga o cache |
 | Mensagem da leitura no Telegram | lia as fichas de segunda-feira em diante sempre que havia novidade | só o que a mensagem usa: stop da semana ligado → desde segunda; só o do dia → desde hoje; sem stop → só as de hoje e só se houve green/red; senão, nenhuma |
@@ -464,15 +480,15 @@ Estimativa depois disso, num dia normal: app ~1,5 mil por aparelho (o download s
 
 | Serviço | Cota gratuita | Uso estimado do monitor |
 | --- | --- | --- |
-| GitHub Actions | Sem cobrança de minutos em repositório público, nos runners padrão ([GitHub](https://docs.github.com/en/actions/reference/usage-limits-billing-and-administration)) | 3 execuções por dia (aviso de coletor parado) e 1 por mês, cerca de 1 min cada (o coletor da Cloudbet saiu do Actions) |
+| GitHub Actions | Sem cobrança de minutos em repositório público, nos runners padrão ([GitHub](https://docs.github.com/en/actions/reference/usage-limits-billing-and-administration)) | só a publicação do site, a cada mudança no app (o coletor da Cloudbet saiu em 3/dez/2026 e o aviso de parado em 6/dez/2026) |
 | Firestore, leituras | 50 mil por dia ([Firebase](https://firebase.google.com/pricing)) | até 500 por dia (estado, casamento, alertas) |
 | Firestore, gravações | 20 mil por dia ([Firebase](https://firebase.google.com/pricing)) | até 200 por dia (só o que muda) |
 | Firestore, armazenamento | 1 GiB ([Firebase](https://firebase.google.com/pricing)) | alguns KB a mais |
 | Gemini pelo AI Logic | faixa gratuita, com limite de chamadas | igual a hoje: uma chamada por print |
 | API da Cloudbet | sem plano pago ([sportsapis.dev](https://sportsapis.dev/apis/cloudbet)) | 48 verificações por dia (a cada 30 min, com o PC ligado) |
-| Telegram Bot API | gratuita | algumas mensagens por dia; o bot do /historico fica com uma conexão aberta esperando (getUpdates), sem custo |
-| cron-job.org | gratuito | 3 chamadas por dia ao GitHub (aviso de coletor parado) |
-| Firestore, leituras do /historico | dentro dos 50 mil por dia | o primeiro "Tudo" lê o histórico inteiro (~200 fichas desde 5/dez/2026; eram ~4,3 mil com a lixeira) e depois só o que mudou (cópia no PC); os outros botões, só o período |
+| Telegram Bot API | gratuita | algumas mensagens por dia; os comandos chegam à Central pelo webhook |
+| Cloudflare Workers, Cron Triggers e KV (Central) | plano grátis ([Cloudflare](https://developers.cloudflare.com/workers/platform/limits/)): 100 mil pedidos por dia, 5 Cron Triggers, KV com 100 mil leituras e 1 mil gravações por dia | alguns pedidos por comando, 3 dos 5 agendamentos, algumas dezenas de gravações no KV por dia |
+| Firestore, leituras da Central | dentro dos 50 mil por dia | Hoje/Semana/30 dias: só o período, com cache de 10 min; "Tudo": somas e contagens (uns 20 a 30), nunca o histórico inteiro; coletor parado: 2 |
 | Robô no PC (Node e Playwright) | software livre, roda no próprio PC | só a energia do PC, que já fica ligado |
 
 No plano Spark, cota estourada desliga o produto até o período virar, em vez de gerar cobrança ([Firebase](https://firebase.google.com/docs/projects/billing/firebase-pricing-plans)).
@@ -490,6 +506,7 @@ Sete fases e uma reserva, cada uma útil sozinha, indo da mais segura à mais tr
    - Pronto quando: um green ou red da Cloudbet chega no Telegram minutos depois de liquidar, o resumo das 23h chega mesmo com o PC desligado, e o log do Actions não mostra nenhum valor.
    - Situação (2/dez/2026): código e testes prontos (`monitor/avisos.mjs`, `monitor/resumo.mjs`, `robo/telegram.ps1`, job `alertas` em `.github/workflows/monitor.yml`). No PC, o token do bot e o número do chat ficam no Gerenciador de Credenciais (o instalador acha o chat sozinho); no GitHub, nos segredos `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`. A diferença de saldo entra com a conciliação (fase 6). Na Stake não há sessão de robô para cair: a extensão usa o login do próprio Chrome.
    - Mudança (3/dez/2026, pedido do Lucas): o agendamento do GitHub nunca disparou (abaixo, "Aviso de coletor parado"), então o resumo das 23h nunca chegou. O resumo saiu do agendamento e virou o /historico no bot, respondido pelo PC (abaixo, "Histórico pelo Telegram"). A checagem de coletor parado (9h41, 15h41 e 21h41) passou a ser chamada pelo cron-job.org.
+   - Mudança (6/dez/2026, pedido do Lucas): o bot, o resumo e o aviso de coletor parado foram para a Central no Cloudflare (ver "Central no Cloudflare"); o `monitor.yml` e o cron-job.org saíram.
 4. **Stake.** Plano original: robô no PC (Node e Playwright) a cada 30 min. Trocado pela extensão no Chrome, porque a Stake barra navegador controlado por programa.
    - Pronto quando: uma aposta feita no celular na Stake aparece no app na próxima leitura da extensão no Chrome do PC (ao abrir o Chrome, de 3 em 3 h, às 22h45 ou quando ele abre Minhas apostas), sem duplicar as fichas `imp_`.
    - Situação (2/dez/2026): extensão (`robo/extensao`), programa do PC (`monitor/stake.mjs`, `monitor/stake-leitor.mjs`), instalador (`robo/instalar-stake.ps1`) e testes prontos. O caminho todo (página, extensão, programa do PC, simulação, gravar) foi testado num Edge de teste com uma página falsa e banco falso. Primeiro uso real em 2/dez/2026: 20 apostas, 14 fichas novas e 6 ligadas às que ele já tinha.
@@ -519,7 +536,7 @@ Exporte este doc em Markdown e salve como `docs/monitor.md` no repositório (ou 
 
 ```
 Leia docs/monitor.md e o CLAUDE.md. Implemente só a fase N do plano.
-Regras: custo zero (Firebase Spark, sem Cloud Functions, sem Cloud Storage), nenhum campo atual do Firestore muda, segredos só em GitHub Secrets, logs do Actions sem valores.
+Regras: custo zero (Firebase Spark, sem Cloud Functions, sem Cloud Storage), nenhum campo atual do Firestore muda, segredos fora do repositório (Gerenciador de Credenciais no PC, segredos do Cloudflare na Central), registros sem valores.
 Antes de programar, me explique em linguagem simples o que eu preciso fazer fora do código (chaves, segredos, cliques no console) e espere eu confirmar.
 No fim, rode os testes de tests/, atualize o CLAUDE.md e me diga como testar no celular e no PC.
 ```
@@ -555,9 +572,9 @@ Nenhum risco abaixo gera custo; o pior caso é uma fonte parar de chegar até o 
 | Risco | Como aparece | Plano B |
 | --- | --- | --- |
 | A Cloudbet recusa chamadas vindas do GitHub | erro no primeiro teste da fase 2 | rodar o coletor da Cloudbet no robô do PC |
-| O agendamento do GitHub não dispara (aconteceu: nenhuma execução agendada de 1/dez a 3/dez/2026) ou é desligado após 60 dias sem atividade ([GitHub](https://docs.github.com/en/enterprise-server@3.12/actions/administering-github-actions/usage-limits-billing-and-administration)) | o aviso de coletor parado não chega | o cron-job.org chama o workflow pela API (disparo à mão não depende do agendamento); o agendamento do GitHub fica só de reserva |
-| A chave do GitHub usada pelo cron-job.org vence | o cron-job.org manda e-mail de falha (resposta 401) | gerar outra chave igual e trocar no cabeçalho `Authorization` do cronjob |
-| PC desligado ou bot parado | /historico fica sem resposta | ligar o PC; a tarefa "GestaoApostas - Bot do Telegram" religa o bot sozinha em até 5 min (registro em `bot.log`) |
+| O Cloudflare deixa de chamar um agendamento ou o webhook cai | o aviso de parado ou o semanal não chega; o bot não responde | `instalar-central.ps1 -Estado` mostra o webhook e o último erro; `-Rodar parado` roda na hora; rodar o instalador sem opções religa o webhook |
+| O login guardado na Central deixa de valer (senha do app trocada) | o bot responde que o login do app guardado na Central não vale mais | `instalar-central.ps1 -TrocarLogin` |
+| PC desligado | o bot continua respondendo (Central), mas Cloudbet e 4casters param de ler | o aviso de coletor parado chega depois de 36 h; ligar o PC |
 | A casa muda o site e o leitor quebra | as apostas da casa param de chegar e a conciliação acusa diferença | nova captura no modo configuração, e o Claude Code atualiza o leitor; enquanto isso, print |
 | A sessão cai ou a casa pede código ou captcha | aviso de sessão caída no Telegram | entrar uma vez pelo modo configuração |
 | O robô para (PC não ligou, tarefa desativada, senha do Windows mudou) | aviso de robô parado há mais de 36 h | conferir a tarefa no Agendador; ligar a reserva da fase 8 |

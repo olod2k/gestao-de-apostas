@@ -35,6 +35,9 @@
 //                              turfe (o leitor manda com semFicha: 'turfe') e movimentos do cassino e "outros" (prêmios,
 //                              gorjetas) lidos das páginas de transações (transacoes.mjs);
 //   movs: { id: hora },        movimentos já somados desde "em" (a mesma lista volta em toda leitura).
+//   ultima: { em, estado, dif, moeda }   resultado da última leitura com saldo (o /saldo da Central mostra);
+//   aviso: { id, em, sobra, moeda, sobraBRL, sobraU, taxa, antes, depois }   o último "Saldo não bate" avisado (os
+//                              botões Depósito/Saque/Bônus/Ignorar da Central respondem por este id; fica até o próximo).
 // }
 import { FINAL, localDate, sameHouse, idFixo } from './comum.mjs';
 
@@ -231,7 +234,9 @@ export async function conciliar({ conc, bets = [], balance = null, prevSeen = {}
   const moedaSaldo = saldo !== null ? chaveMoeda(balance.currency || account.currency) : '';
   if (!conc || !conc.moeda || (saldo !== null && moedaSaldo !== conc.moeda)) {
     if (saldo === null) return { conc: conc || null, resultado: { estado: 'sem-saldo' } };
-    return { conc: await inicio({ bets, saldo, moeda: moedaSaldo, prevSeen, account, store, now, abertasCompletas }), resultado: { estado: 'inicio' } };
+    const novo = await inicio({ bets, saldo, moeda: moedaSaldo, prevSeen, account, store, now, abertasCompletas });
+    novo.ultima = { em: now, estado: 'inicio', dif: 0, moeda: String(balance.currency || account.currency || moedaSaldo).toUpperCase() };
+    return { conc: novo, resultado: { estado: 'inicio' } };
   }
   const c = aplicar(conc, bets, { now, abertasCompletas, movimentos });
   if (saldo === null) return { conc: c, resultado: { estado: 'sem-saldo' } };
@@ -244,9 +249,19 @@ export async function conciliar({ conc, bets = [], balance = null, prevSeen = {}
   const fechar = (estado, extra = {}, duvidas = []) => {
     const novo = recomecar(c, saldo, now, bets);
     if (duvidas.length) novo.duvidas = Object.assign({}, novo.duvidas, Object.fromEntries(duvidas.map((k) => [k, 1])));
-    return { conc: novo, resultado: Object.assign(base, { estado }, extra) };
+    const resultado = Object.assign(base, { estado }, extra);
+    novo.ultima = { em: now, estado, dif: D, moeda: base.moeda };
+    // O aviso fica guardado para os botões da Central (Depósito/Saque/Bônus/Ignorar) acharem os valores.
+    if (estado === 'diferenca') {
+      novo.aviso = { id: Math.floor(now).toString(36), em: now, sobra: resultado.sobra, moeda: base.moeda, sobraBRL: resultado.sobraBRL,
+        sobraU: resultado.sobraU, taxa: c.taxa, antes: base.antes, depois: saldo };
+    }
+    return { conc: novo, resultado };
   };
-  const esperar = (extra = {}) => ({ conc: c, resultado: Object.assign(base, { estado: 'espera' }, extra) });
+  const esperar = (extra = {}) => {
+    c.ultima = { em: now, estado: 'espera', dif: D, moeda: base.moeda };
+    return { conc: c, resultado: Object.assign(base, { estado: 'espera' }, extra) };
+  };
   if (Math.abs(D) <= miudo(c.saldo, saldo)) return fechar('confere');
 
   const t = await tolerancia(c, { store, account, rate, now });

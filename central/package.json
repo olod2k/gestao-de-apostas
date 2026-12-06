@@ -1,0 +1,15 @@
+{
+  "name": "gestao-apostas-central",
+  "private": true,
+  "description": "Central no Cloudflare: bot do Telegram, agendamentos e (próxima etapa) o conector do Claude. Ver docs/monitor.md.",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "conferir": "wrangler deploy --dry-run --outdir dist",
+    "publicar": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "4.171.0"
+  }
+}

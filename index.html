@@ -1060,13 +1060,13 @@
           <div class="card-head"><div class="card-title gold">Saldo por casa</div><span class="mono" id="houses-total"></span></div>
           <div class="table-scroll">
             <table class="data" id="houses-table">
-              <thead><tr><th class="nosort">Casa</th><th class="nosort">Depósitos</th><th class="nosort">Saques</th><th class="nosort">Lucro apostas</th><th class="nosort">Em aberto</th><th class="nosort">Saldo</th></tr></thead>
+              <thead><tr><th class="nosort">Casa</th><th class="nosort" title="Depósitos e bônus">Depósitos</th><th class="nosort">Saques</th><th class="nosort">Lucro apostas</th><th class="nosort">Em aberto</th><th class="nosort">Saldo</th></tr></thead>
               <tbody id="houses-body"></tbody>
             </table>
           </div>
           <form class="inline-form" id="tx-form" onsubmit="return false;">
             <div class="field"><label for="tx-house">Casa</label><input type="text" id="tx-house" list="bookie-list"></div>
-            <div class="field"><label for="tx-type">Tipo</label><select id="tx-type"><option value="dep">Depósito</option><option value="saq">Saque</option></select></div>
+            <div class="field"><label for="tx-type">Tipo</label><select id="tx-type"><option value="dep">Depósito</option><option value="saq">Saque</option><option value="bonus">Bônus</option></select></div>
             <div class="field"><label for="tx-amount">Valor (R$)</label><input type="number" id="tx-amount" min="0.01" step="0.01" inputmode="decimal"></div>
             <div class="field"><label for="tx-date">Data</label><input type="date" id="tx-date"></div>
             <div class="form-actions"><button type="button" class="btn-primary" id="tx-save">Registrar</button></div>
@@ -1360,6 +1360,7 @@ const fmtU = (n) => (n > 0.004 ? '+' : n < -0.004 ? '-' : '') + fmtNum(Math.abs(
 const fmtUabs = (n) => fmtNum(Math.abs(n)) + 'u';
 const fmtPct = (n, signed) => (signed && n > 0.04 ? '+' : '') + fmtNum(n, 1) + '%';
 const cls = (n) => n > 0.004 ? 'pos' : n < -0.004 ? 'neg' : '';
+const txTipo = (t) => t === 'saq' ? 'Saque' : t === 'bonus' ? 'Bônus' : 'Depósito';
 const dateBR = (iso) => iso ? iso.split('-').reverse().join('/') : '';
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2));
 const clone = (o) => JSON.parse(JSON.stringify(o));
@@ -3152,7 +3153,7 @@ function renderBanca(){
     $('lm-day').value = L.stopDay || ''; $('lm-week').value = L.stopWeek || ''; $('lm-max').value = L.maxStake || '';
   }
 
-  // casas
+  // casas (bônus soma como depósito: dinheiro que entrou na casa sem ser lucro de aposta)
   const H = {};
   const get = (n) => H[n] || (H[n] = { name:n, dep:0, saq:0, profit:0, pending:0 });
   live().forEach(b => { const h = get((b.bookie||'').trim() || '(sem nome)'); if(b.result === 'pendente') h.pending += b.stake||0; else h.profit += b.profit||0; });
@@ -3163,7 +3164,7 @@ function renderBanca(){
   $('houses-total').textContent = hr.length ? 'Total ' + fmtBRL(hr.reduce((s,h) => s + h.saldo, 0)) : '';
   if(!$('tx-date').value) $('tx-date').value = todayISO();
   const txs = settings.houses.txs.slice().sort((a,b) => (b.date||'').localeCompare(a.date||''));
-  $('tx-list').innerHTML = txs.length ? txs.slice(0, 60).map(t => `<div class="row-item"><div><div class="name">${t.type === 'saq' ? 'Saque' : 'Depósito'} · ${esc(t.house)}</div><div class="meta">${dateBR(t.date)}${t.extId ? ' · lido da casa' + (t.orig && t.orig.currency && t.orig.currency !== 'BRL' ? ' (' + esc(String(t.orig.currency)) + ')' : '') : ''}</div></div><div class="acts"><span class="mono ${t.type === 'saq' ? 'neg' : 'pos'}">${t.type === 'saq' ? '-' : '+'}${fmtBRL(t.amount)}</span><button type="button" class="btn-sm" data-tx-del="${esc(t.id)}" aria-label="Apagar lançamento">×</button></div></div>`).join('') : '<p class="help">Nenhum lançamento.</p>';
+  $('tx-list').innerHTML = txs.length ? txs.slice(0, 60).map(t => `<div class="row-item"><div><div class="name">${txTipo(t.type)} · ${esc(t.house)}</div><div class="meta">${dateBR(t.date)}${t.source === 'bot' ? ' · pelo bot' : ''}${t.extId ? ' · lido da casa' + (t.orig && t.orig.currency && t.orig.currency !== 'BRL' ? ' (' + esc(String(t.orig.currency)) + ')' : '') : ''}</div></div><div class="acts"><span class="mono ${t.type === 'saq' ? 'neg' : 'pos'}">${t.type === 'saq' ? '-' : '+'}${fmtBRL(t.amount)}</span><button type="button" class="btn-sm" data-tx-del="${esc(t.id)}" aria-label="Apagar lançamento">×</button></div></div>`).join('') : '<p class="help">Nenhum lançamento.</p>';
   $$('[data-tx-del]').forEach(b => b.addEventListener('click', () => {
     const tx = settings.houses.txs.find(t => t.id === b.dataset.txDel);
     if(!window.confirm(tx && tx.extId ? 'Apagar este lançamento? Ele foi lido da casa pelo monitor e não volta nas próximas leituras.' : 'Apagar este lançamento?')) return;
@@ -3247,7 +3248,7 @@ $('tx-save').addEventListener('click', () => {
   settings.houses.txs.push({ id: newId(), house, type: $('tx-type').value, amount, date: $('tx-date').value || todayISO() });
   persistSetting('houses');
   $('tx-amount').value = '';
-  st.className = 'status-line ok'; st.textContent = `${$('tx-type').value === 'saq' ? 'Saque' : 'Depósito'} de ${fmtBRL(amount)} na ${house} registrado.`;
+  st.className = 'status-line ok'; st.textContent = `${txTipo($('tx-type').value)} de ${fmtBRL(amount)} na ${house} registrado.`;
   renderDatalists(); renderBanca();
 });
 $('tx-toggle').addEventListener('click', () => { const l = $('tx-list'), h = l.style.display === 'none'; l.style.display = h ? 'block' : 'none'; $('tx-toggle').textContent = h ? 'Ocultar depósitos e saques ▴' : 'Ver depósitos e saques ▾'; });

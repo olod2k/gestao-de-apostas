@@ -334,6 +334,94 @@ Pedido do Lucas: ver as apostas pendentes e quanto está em jogo.
   - Chave: fine-grained token do GitHub, só deste repositório, só "Actions: Read and write", com a validade mais longa permitida (quando vencer, o cron-job.org avisa por e-mail).
 - O `schedule` do GitHub continua no workflow como reserva (se um dia disparar junto, a fila do workflow e o `monitor/state.parados` evitam aviso repetido). O resumo das 23h saiu do agendamento; o botão "Run workflow" agora começa em `parado` e ainda tem `resumo` para rodar à mão.
 
+## Central no Cloudflare: bot, agendamentos e conector
+
+**Situação (6/dez/2026): pronta e testada sem internet e no emulador, ainda não instalada.** Primeiro roda em **modo de
+teste**, com um segundo bot (só de teste); o bot de verdade, o bot do PC, o `monitor.yml` e o cron-job.org continuam
+como estão até o Lucas confirmar. Passo a passo de instalação e de teste: `central/LEIA-ME.md`.
+
+- **Por quê:** com o PC desligado o bot não responde (o /historico roda no PC), e o agendamento do GitHub nunca disparou
+  (por isso o cron-job.org). Um Worker do Cloudflare no plano grátis faz tudo o que não depende do PC, num lugar só.
+- **Fica no PC:** coletores da Cloudbet e da 4casters, a extensão do Chrome e o programa que grava as leituras, e os
+  avisos imediatos das leituras (aposta nova, green/red, conferir, "Saldo não bate").
+- **Vai para o Cloudflare** (`central/`): os comandos do bot por webhook (/historico com Hoje/Semana/30 dias/Tudo,
+  /abertas e o botão "Em aberto", /saldo, /resumo, /semanal, /parado), os botões Depósito/Saque/Bônus/Ignorar dos avisos
+  de saldo, o relatório semanal de saldo (domingo 21h), o aviso de coletor parado e o resumo do dia (23h, **desligado**;
+  liga e desliga pelo /resumo).
+- **Vai sair (só depois do OK do Lucas):** `.github/workflows/monitor.yml` (resumo, coletor parado e o `manter-ativo`,
+  que só existe para o agendamento dele), a tarefa do cron-job.org e o token do GitHub que ela usa, os segredos do
+  GitHub que só o monitor usava, e a escuta de comandos do PC (`monitor/bot.mjs`, tarefa "GestaoApostas - Bot do
+  Telegram"): com o webhook, o `getUpdates` do PC daria erro 409, então o PC passa a só mandar os avisos das leituras.
+
+### Como funciona
+
+- **Login do Lucas, não de administrador:** o instalador (`central/instalar-central.ps1`) entra com o e-mail e a senha
+  do app que já estão no Gerenciador de Credenciais (`central/token.mjs`) e manda ao Cloudflare só o **token de
+  renovação** do Firebase (`FIREBASE_REFRESH_TOKEN`). A Central troca esse token por um idToken de 1 hora
+  (`securetoken.googleapis.com`, `refreshLogin` no `firestore-rest.mjs`), guarda só na memória e usa a API REST do
+  Firestore: as regras valem (só `users/{uid}/**`). A conta de serviço `github-apostas` fica só para publicar o site.
+  Trocar a senha do app invalida o token: o bot avisa "rode o instalar-central.ps1 -TrocarLogin". **Conector do Claude
+  (próxima etapa):** vai no mesmo Worker (rota `/mcp`) e reaproveita `abrirFirestore()` (`central/src/firebase.mjs`).
+- **Só o Lucas:** `POST /telegram` só aceita pedido com o cabeçalho `X-Telegram-Bot-Api-Secret-Token` igual ao segredo
+  `TELEGRAM_WEBHOOK_SECRET` (o `secret_token` do `setWebhook`; comparação em tempo constante); depois, só mensagem de
+  conversa privada com chat e remetente = `TELEGRAM_CHAT_ID`. O resto é ignorado em silêncio. Comando com mais de 5 min
+  não é respondido; a mesma atualização duas vezes não é respondida duas vezes. As rotas `/admin/ligar|desligar|estado|rodar`
+  (só para o instalador) exigem o cabeçalho `x-central-chave` com o mesmo segredo, que fica no PC em
+  `GestaoApostas/central`. Menu "/" com `scope: chat`.
+- **Segredos** (só por `wrangler secret bulk`, pela entrada padrão; nada no repositório, nada na tela):
+  `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `TELEGRAM_WEBHOOK_SECRET`, `FIREBASE_REFRESH_TOKEN`. No PC: o token do bot de
+  teste em `GestaoApostas/central-teste`; endereço e modo (nada secreto) em `%LOCALAPPDATA%\GestaoApostas\central.json`.
+- **Leitura econômica** (nenhum comando lê o histórico inteiro; `allBets` nem é chamado):
+  - Hoje/Semana/30 dias: fichas do período por data (`betsBetweenDates`) e as fichas para conferir. Resposta guardada no
+    KV por 10 min com uma "marca" (a ficha com `updatedAt` mais recente, o registro de exclusão mais recente e a banca;
+    2 consultas de 1 documento com um campo só): pedir de novo sem nada ter mudado custa ~3 leituras.
+  - **Tudo:** soma e contagem do próprio Firestore (`runAggregationQuery`, 1 leitura a cada 1.000 fichas, mínimo 1):
+    contagem, soma de stake e de lucro, greens, reds, cashouts e em aberto; lucro em u somado por época da unidade
+    (`hist` da banca: `createdAt < until`). Por casa: uma consulta por grupo de nomes (`bookie IN [...]`, "Stake" e
+    "stake " juntos). A lista de casas (pulando de nome em nome no índice, 1 leitura por casa) fica no KV e é renovada
+    uma vez por dia, num dos agendamentos do coletor parado. Limite do plano grátis (50 pedidos por execução): as casas menores vão
+    para "Outras N casas", e o total continua exato. Acerto por casa fica para os outros períodos. Soma com filtro pede
+    índice composto: `firestore.indexes.json` (bookie+profit+stake, bookie+createdAt+profit, createdAt+profit,
+    bankId+profit, bankId+stake, bankId+createdAt+profit), publicado pelo instalador com
+    `firebase deploy --only firestore:indexes --non-interactive` (só acrescenta). Uns 20 a 30 leituras por pedido.
+  - /abertas: só as pendentes (`openBets`), com o mesmo cache. /saldo: `settings/monitor`, `monitor/state` e os saldos
+    (`balances`, uma ida), ~12 leituras. Coletor parado: 2 leituras.
+- **/saldo e "Saldo não bate":** o PC guarda em `monitor/state.<casa>:<conta>.conc` o resultado da última leitura com
+  saldo (`ultima: {em, estado, dif, moeda}`) e o último aviso (`aviso: {id, em, sobra, moeda, sobraBRL, sobraU, taxa,
+  antes, depois}`; `conciliacao.mjs`). O /saldo mostra saldo, hora da leitura, "confere"/"esperando"/"não bateu" e os
+  avisos sem resposta há até 30 dias, com botões. Botões (`callback_data` `sd:<ação>:<conta>:<aviso>`, até 64 bytes):
+  Depósito ou Bônus quando sobrou, Saque quando faltou, e Ignorar. **Ignorar** só anota no KV. **Depósito/Saque/Bônus**
+  pedem confirmação (`sc:`/`sx:`); se já existe um lançamento parecido em Saldo por casa (mesma casa e tipo, valor até
+  3% ou R$ 1, de 3 dias antes a 1 dia depois; ex.: lido da casa pelo monitor), avisa e o botão vira "Registrar mesmo
+  assim". Ao confirmar: cópia da lista `settings/houses.txs` no KV (`backup:houses:<ms>`, 90 dias) e gravação só do
+  campo `txs` com a precondição `updateTime` (se o app ou um coletor gravou no meio, lê de novo e tenta mais uma vez).
+  Lançamento `{id:'bot-<aviso>-<ação>', house, type:'dep'|'saq'|'bonus', amount (R$ pela cotação do aviso), date,
+  account, source:'bot', orig?}`. O app ganhou o tipo **Bônus** em Saldo por casa (soma com os depósitos; etiqueta
+  "pelo bot"). No modo de teste nada é gravado (só "🧪 Teste: gravaria …"); `/teste_saldo` mostra um aviso de exemplo
+  que vive só no KV. Os botões nos avisos que o PC manda entram junto com a troca para o bot de verdade.
+- **Agendamentos** (Cron Triggers, UTC; 3 dos 5 grátis): `41 0,12,18 * * *` coletor parado (9h41, 15h41, 21h41), `0 0
+  * * MON` semanal (domingo 21h), `0 2 * * *` resumo do dia (23h; sai só se ligado). Coletor parado: mesma regra de
+  antes (Cloudbet e 4casters sem ler há mais de 36 h; repete a cada 24 h), mas quem já foi avisado fica no KV
+  (`parados:<modo>`), não mais no `monitor/state` (a Central não grava no Firestore fora dos botões de saldo). Se a
+  própria Central não consegue ler o app nesse horário, avisa uma vez por dia. Semanal: saldo de cada conta, variação
+  desde o domingo anterior (base no KV `semanal:saldos`), lucro das apostas da semana e depósitos/saques/bônus da
+  semana por conta, situação da conferência e avisos sem resposta. No modo de teste as mensagens agendadas chegam com
+  "🧪 Teste da Central". `-Rodar parado|semanal|resumo` roda na hora, sempre manda e não guarda nada.
+- **KV `CENTRAL`:** `config` (`{modo, resumoDiario}`), `parados:<modo>`, `falha-parado:<dia>`, `semanal:saldos`, `casas`,
+  caches `cache:hist:<período>:<dia>`/`cache:abertas:<dia>` (10 min), `sd:<aviso>` (resposta, 120 dias), `backup:houses:<ms>` (90 dias),
+  `teste:aviso` (1 dia). Bem abaixo de 1.000 gravações e 100 mil leituras por dia.
+- **Código:** `central/src/` (`index.mjs` rotas e agendamentos, `comandos.mjs`, `dados.mjs`, `tudo.mjs`, `saldo.mjs`,
+  `agenda.mjs`, `firebase.mjs`, `kv.mjs`), sem dependências, reaproveitando do `monitor/`: `formato.mjs` (Telegram e
+  formatos, saiu do `avisos.mjs`), `relatorios.mjs` (mensagens do /historico, /abertas, resumo e parado, saíram do
+  `bot.mjs` e do `resumo.mjs`), `comum.mjs`, `conciliacao.mjs` (`chaveMoeda`) e `firestore-rest.mjs` (novos:
+  `refreshLogin`, `aggregate`, `queryOrdered`, `docWithTime`, `setHouseTxsIfUnchanged`, `balances`). O PC continua
+  usando os mesmos arquivos (os antigos reexportam). `wrangler.toml` (o instalador escreve o id do KV; não é segredo).
+- **Testes:** `central/test/central.test.mjs` (Firestore em memória que recusa soma sem o índice do
+  `firestore.indexes.json`; "Tudo" igual às contas do app; limite de 50 pedidos; cache; só o chat do Lucas; webhook sem
+  segredo = 401; rotas admin; botões de saldo com cópia e precondição; modo de teste sem gravar; parado; semanal; resumo
+  desligado) e `central/test/emulador.test.mjs` (emuladores: token de renovação, somas e contagens de verdade, marca,
+  "Tudo", gravação com precondição). `cd central && npm test`; `npm run conferir` monta sem publicar (~88 KB).
+
 ## Segurança
 
 O repositório é público: qualquer um pode ver o código, mas os segredos e os dados ficam fora dele.

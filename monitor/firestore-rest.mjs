@@ -1,6 +1,7 @@
 // Acesso ao Firestore pela API REST, entrando com o e-mail e a senha do app.
-// Usado no PC (plano B da Cloudbet e, na fase 4, o robô): as regras de segurança valem, então ele só
-// enxerga users/{uid}/** do próprio Lucas. Mesma interface do firestore.mjs (conta de serviço) e sem dependências.
+// Usado no PC (plano B da Cloudbet e, na fase 4, o robô) e na Central no Cloudflare (central/, que entra pelo token de
+// renovação do login do Lucas, refreshLogin): as regras de segurança valem, então ele só enxerga users/{uid}/** do
+// próprio Lucas. Mesma interface do firestore.mjs (conta de serviço) e sem dependências (nada do Node: roda no Worker).
 // Respeita FIRESTORE_EMULATOR_HOST e FIREBASE_AUTH_EMULATOR_HOST (testes).
 const PROJECT = 'apostas-e3512';
 const WEB_API_KEY = 'AIzaSyAQzt3gydHmeaPKV7iRn74ssqq6VfUff9E'; // pública por design, a mesma do index.html
@@ -8,9 +9,12 @@ const WEB_API_KEY = 'AIzaSyAQzt3gydHmeaPKV7iRn74ssqq6VfUff9E'; // pública por d
 export class LoginError extends Error {
   constructor(status, code) { super('login HTTP ' + status); this.status = status; this.code = code || ''; }
 }
+// code = o status do Google (ex.: FAILED_PRECONDITION quando a consulta pede um índice que ainda não existe).
 export class FirestoreRestError extends Error {
-  constructor(status) { super('Firestore HTTP ' + status); this.status = status; }
+  constructor(status, code) { super('Firestore HTTP ' + status); this.status = status; this.code = code || ''; }
 }
+// Variáveis do emulador (só nos testes; no Cloudflare não existe process).
+const envVar = (k) => (globalThis.process && globalThis.process.env ? globalThis.process.env[k] : undefined);
 
 const chunks = (a, n) => { const out = []; for (let i = 0; i < a.length; i += n) out.push(a.slice(i, i + n)); return out; };
 
@@ -49,7 +53,7 @@ export function fromFields(f) {
 export const fieldPath = (k) => (/^[A-Za-z_][A-Za-z_0-9]*$/.test(k) ? k : '`' + k.replace(/\\/g, '\\\\').replace(/`/g, '\\`') + '`');
 
 export async function signIn({ email, password, fetchFn = globalThis.fetch, apiKey = WEB_API_KEY }) {
-  const emu = process.env.FIREBASE_AUTH_EMULATOR_HOST;
+  const emu = envVar('FIREBASE_AUTH_EMULATOR_HOST');
   const url = (emu ? `http://${emu}/` : 'https://') + `identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${apiKey}`;
   let res;
   try {
@@ -63,12 +67,35 @@ export async function signIn({ email, password, fetchFn = globalThis.fetch, apiK
     throw new LoginError(res.status, code);
   }
   const j = await res.json();
-  return { uid: j.localId, idToken: j.idToken };
+  return { uid: j.localId, idToken: j.idToken, refreshToken: j.refreshToken };
+}
+
+// Entra com o token de renovação (Central no Cloudflare): o Worker guarda só esse token, nunca a senha. Ele vale até o
+// Lucas trocar a senha do app (aí o instalar-central.ps1 com -TrocarLogin pega outro). Devolve um idToken de 1 hora.
+export async function refreshLogin({ refreshToken, fetchFn = globalThis.fetch, apiKey = WEB_API_KEY }) {
+  const emu = envVar('FIREBASE_AUTH_EMULATOR_HOST');
+  const url = (emu ? `http://${emu}/` : 'https://') + `securetoken.googleapis.com/v1/token?key=${apiKey}`;
+  let res;
+  try {
+    res = await fetchFn(url, {
+      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(refreshToken || ''), signal: AbortSignal.timeout(20000),
+    });
+  } catch (e) {
+    throw new LoginError(0);
+  }
+  if (!res.ok) {
+    let code = '';
+    try { code = String(((await res.json()).error || {}).message || '').split(' ')[0]; } catch (e) { /* sem corpo */ }
+    throw new LoginError(res.status, code);
+  }
+  const j = await res.json();
+  return { uid: j.user_id, idToken: j.id_token, refreshToken: j.refresh_token, expiresAt: Date.now() + (Number(j.expires_in) || 3600) * 1000 };
 }
 
 export function openRestStore({ uid, idToken, fetchFn = globalThis.fetch, project }) {
-  const emu = process.env.FIRESTORE_EMULATOR_HOST;
-  project = project || (emu && process.env.GCLOUD_PROJECT) || PROJECT;
+  const emu = envVar('FIRESTORE_EMULATOR_HOST');
+  project = project || (emu && envVar('GCLOUD_PROJECT')) || PROJECT;
   const base = emu ? `http://${emu}/v1/` : 'https://firestore.googleapis.com/v1/';
   const root = `projects/${project}/databases/(default)/documents`;
   const userPath = `${root}/users/${uid}`;
@@ -90,7 +117,11 @@ export function openRestStore({ uid, idToken, fetchFn = globalThis.fetch, projec
       throw new FirestoreRestError(0);
     }
     if (res.status === 404 && method === 'GET') return null;
-    if (!res.ok) throw new FirestoreRestError(res.status);
+    if (!res.ok) {
+      let code = '';
+      try { const j = await res.json(); code = String(((Array.isArray(j) ? j[0] : j) || {}).error?.status || ''); } catch (e) { /* sem corpo */ }
+      throw new FirestoreRestError(res.status, code);
+    }
     return res.json();
   }
   const getDoc = async (rel) => {
@@ -110,8 +141,54 @@ export function openRestStore({ uid, idToken, fetchFn = globalThis.fetch, projec
     return (r || []).filter((x) => x.document).map((x) => withId(x.document));
   }
   const fieldFilter = (field, op, value) => ({ fieldFilter: { field: { fieldPath: field }, op, value } });
+  // Consulta com ordem, limite e campos escolhidos (Central: a ficha mais recente, a primeira data, as casas).
+  async function queryOrdered({ where, orderBy, limit, select, collectionId = 'bets', startAt }) {
+    const sq = { from: [{ collectionId }] };
+    if (where) sq.where = where;
+    if (orderBy) sq.orderBy = orderBy;
+    if (limit) sq.limit = limit;
+    if (select) sq.select = { fields: select.map((f) => ({ fieldPath: f })) };
+    if (startAt) sq.startAt = startAt;
+    const r = await call('POST', `${userPath}:runQuery`, { structuredQuery: sq });
+    return (r || []).filter((x) => x.document).map((x) => withId(x.document));
+  }
 
   return {
+    uid,
+    fieldFilter, queryOrdered,
+    // Soma e contagem no próprio Firestore (cobra 1 leitura a cada 1.000 entradas de índice, mínimo 1): aggs =
+    // { alias: { count: {} } | { sum: { field: { fieldPath } } } }. Devolve { alias: número }. Soma com filtro ou duas
+    // somas juntas pedem índice composto (firestore.indexes.json); sem ele vem FirestoreRestError(400, FAILED_PRECONDITION).
+    async aggregate(where, aggs, collectionId = 'bets') {
+      const sq = { from: [{ collectionId }] };
+      if (where) sq.where = where;
+      const aggregations = Object.entries(aggs).map(([alias, a]) => Object.assign({ alias }, a));
+      const r = await call('POST', `${userPath}:runAggregationQuery`, { structuredAggregationQuery: { structuredQuery: sq, aggregations } });
+      const f = ((Array.isArray(r) ? r.find((x) => x.result) : null) || { result: { aggregateFields: {} } }).result.aggregateFields || {};
+      const out = {};
+      for (const alias of Object.keys(aggs)) out[alias] = Number(fromValue(f[alias])) || 0;
+      return out;
+    },
+    // Documento com a hora da última gravação (para gravar só se ninguém mexeu nele no meio: setHouseTxsIfUnchanged).
+    async docWithTime(rel) {
+      const d = await call('GET', name(rel).split('/').map(encodeURIComponent).join('/'));
+      return d ? { data: fromFields(d.fields), updateTime: d.updateTime } : { data: null, updateTime: null };
+    },
+    // Grava só o campo "txs" de settings/houses, e só se o documento ainda é o que foi lido (updateTime); senão o
+    // Firestore recusa (FAILED_PRECONDITION) e quem chamou lê de novo. updateTime null = o documento ainda não existe.
+    async setHouseTxsIfUnchanged(txs, updateTime) {
+      await call('POST', `${root}:commit`, { writes: [{
+        update: { name: name('settings/houses'), fields: { txs: toValue(txs) } },
+        updateMask: { fieldPaths: ['txs'] },
+        currentDocument: updateTime ? { updateTime } : { exists: false },
+      }] });
+    },
+    // Saldos de várias contas numa ida só (balances/{conta}). Map conta → {amount, currency, at, source}.
+    async balances(ids) {
+      const out = new Map();
+      (await batchGet(ids.map((id) => 'balances/' + id))).forEach((d) => out.set(d.id, d));
+      return out;
+    },
     async monitorSettings() { return getDoc('settings/monitor'); },
     // settings/limits, settings/banks… (avisos)
     async setting(name) { return getDoc('settings/' + name); },

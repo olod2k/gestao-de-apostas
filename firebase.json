@@ -16,7 +16,9 @@
         "docs/**",
         "firestore.rules",
         "monitor/**",
-        "robo/**"
+        "robo/**",
+        "firestore.indexes.json",
+        "central/**"
       ],
       "headers": [
         {
@@ -46,7 +48,9 @@
         "docs/**",
         "firestore.rules",
         "monitor/**",
-        "robo/**"
+        "robo/**",
+        "firestore.indexes.json",
+        "central/**"
       ],
       "headers": [
         {
@@ -62,7 +66,8 @@
     }
   ],
   "firestore": {
-    "rules": "firestore.rules"
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
   },
   "emulators": {
     "auth": {

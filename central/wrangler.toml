@@ -1,0 +1,25 @@
+# Central no Cloudflare (docs/monitor.md, "Central no Cloudflare: bot, agendamentos e conector").
+# Plano grátis: Workers, Cron Triggers (até 5 por conta; a Central usa 3) e KV. Nenhum segredo aqui: os segredos vão
+# por "npx wrangler secret put" (o instalar-central.ps1 faz isso sem mostrar nada na tela).
+name = "gestao-apostas-central"
+main = "src/index.mjs"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+# Guarda só o que é da Central (configuração, avisos já mandados, respostas aos avisos de saldo, cópias de segurança,
+# caches). O id é preenchido pelo instalar-central.ps1 na primeira vez (não é segredo).
+[[kv_namespaces]]
+binding = "CENTRAL"
+id = "PREENCHER_PELO_INSTALADOR"
+
+# Horários em UTC (Brasília = UTC−3, sem horário de verão).
+[triggers]
+crons = [
+  "41 0,12,18 * * *", # coletor parado: 9h41, 15h41 e 21h41 de Brasília
+  "0 0 * * MON",      # relatório semanal de saldo: domingo às 21h de Brasília
+  "0 2 * * *",        # resumo do dia às 23h de Brasília (desligado de fábrica; liga pelo /resumo)
+]
+
+# Registro da Central no painel do Cloudflare (só contagens e frases, nunca valores nem tokens).
+[observability]
+enabled = true

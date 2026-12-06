@@ -43,6 +43,7 @@ async function passo(conc, bets, amount, now, { account = ACC, moeda = 'BRL', st
 test('primeira leitura: guarda o saldo de partida, sem comparar e sem ler nada', async () => {
   const r = await passo(null, [aposta()], 500, T);
   assert.equal(r.estado, 'inicio');
+  assert.deepEqual(r.conc.ultima, { em: T, estado: 'inicio', dif: 0, moeda: 'BRL' });
   assert.equal(r.conc.saldo, 500);
   assert.equal(r.conc.moeda, 'BRL');
   assert.deepEqual(Object.keys(r.conc.abertas), ['a1']);
@@ -83,9 +84,15 @@ test('depósito: sobra mais de meia unidade → aviso; só aí lê a banca e os 
   assert.equal(r.resultado.sobraBRL, 300);
   assert.equal(r.resultado.sobraU, 30);
   assert.deepEqual(r.st.lidos.sort(), ['settings/banks', 'settings/houses']);
+  // O aviso fica guardado para os botões da Central (Depósito/Bônus/Ignorar) e o /saldo.
+  const aviso = r.conc.aviso;
+  assert.deepEqual(aviso, { id: Math.floor(T + H).toString(36), em: T + H, sobra: 300, moeda: 'BRL', sobraBRL: 300, sobraU: 30, taxa: 1, antes: 500, depois: 800 });
+  assert.deepEqual(r.conc.ultima, { em: T + H, estado: 'diferenca', dif: 300, moeda: 'BRL' });
   // Novo ponto de partida: a mesma diferença não é avisada de novo.
   r = await passo(r.conc, [aposta()], 800, T + 2 * H);
   assert.equal(r.estado, 'confere');
+  assert.deepEqual(r.conc.ultima, { em: T + 2 * H, estado: 'confere', dif: 0, moeda: 'BRL' });
+  assert.deepEqual(r.conc.aviso, aviso, 'o último aviso continua guardado até vir outro');
   assert.deepEqual(r.st.lidos, []);
   // Diferença de R$ 3 (menos de meia unidade): confere, com a meia unidade guardada (não relê a banca no mesmo dia).
   r = await passo(r.conc, [aposta()], 803, T + 3 * H);

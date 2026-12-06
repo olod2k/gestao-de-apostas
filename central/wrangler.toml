@@ -10,7 +10,7 @@ workers_dev = true
 # caches). O id é preenchido pelo instalar-central.ps1 na primeira vez (não é segredo).
 [[kv_namespaces]]
 binding = "CENTRAL"
-id = "PREENCHER_PELO_INSTALADOR"
+id = "35864047942942e788d1341a52601e3f"
 
 # Horários em UTC (Brasília = UTC−3, sem horário de verão).
 [triggers]

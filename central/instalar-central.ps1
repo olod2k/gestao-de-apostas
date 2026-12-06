@@ -30,6 +30,8 @@ param([switch]$Producao, [switch]$Teste, [switch]$TrocarBot, [switch]$TrocarLogi
 
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+# O wrangler escreve em UTF-8; sem isto o PowerShell 5.1 lê como outra codificação e os símbolos viram "Ôøà".
+try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { }
 $central = $PSScriptRoot
 $robo = Join-Path (Split-Path $central -Parent) 'robo'
 $base = Join-Path $env:LOCALAPPDATA 'GestaoApostas'
@@ -45,21 +47,30 @@ $versao = [int](((& $node --version) -replace '^v', '') -split '[.]')[0]
 if ($versao -lt 22) { throw "O Node.js deste PC é a versão $versao; precisa da 22 ou mais nova." }
 $wrangler = Join-Path $central 'node_modules\wrangler\bin\wrangler.js'
 
-# Roda o wrangler. -Capturar devolve o texto (sem perguntas); sem ele, o wrangler fala direto com você na janela.
+# Linha da saída de um programa (o PowerShell 5.1 embrulha cada linha de erro; linha vazia vira o nome do tipo).
+function ConvertTo-Linha($x) {
+    if ($x -is [Management.Automation.ErrorRecord]) { return [string]$x.Exception.Message }
+    return [string]$x
+}
+
+# Roda o wrangler. -Capturar devolve o texto (sem perguntas); sem ele, o wrangler usa esta janela de verdade (para
+# poder perguntar, como no login), por isso vai pelo Start-Process e não pelo "&" (que desvia a saída).
 function Invoke-Wrangler([string[]]$Argumentos, [switch]$Capturar, [string]$Entrada) {
     $antes = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     Push-Location $central
     try {
         if ($Entrada) {
             $OutputEncoding = New-Object Text.UTF8Encoding $false
-            $texto = ($Entrada | & $node $wrangler @Argumentos 2>&1 | ForEach-Object { "$_" }) -join "`n"
+            $texto = ($Entrada | & $node $wrangler @Argumentos 2>&1 | ForEach-Object { ConvertTo-Linha $_ }) -join "`n"
+            $codigo = $LASTEXITCODE
         } elseif ($Capturar) {
-            $texto = (& $node $wrangler @Argumentos 2>&1 | ForEach-Object { "$_" }) -join "`n"
+            $texto = (& $node $wrangler @Argumentos 2>&1 | ForEach-Object { ConvertTo-Linha $_ }) -join "`n"
+            $codigo = $LASTEXITCODE
         } else {
-            & $node $wrangler @Argumentos
-            $texto = ''
+            $p = Start-Process -FilePath $node -ArgumentList (@("`"$wrangler`"") + $Argumentos) -WorkingDirectory $central -NoNewWindow -Wait -PassThru
+            $texto = ''; $codigo = $p.ExitCode
         }
-        return @{ Codigo = $LASTEXITCODE; Texto = $texto }
+        return @{ Codigo = $codigo; Texto = $texto }
     } finally { Pop-Location; $ErrorActionPreference = $antes }
 }
 
@@ -77,15 +88,20 @@ function Invoke-Central([string]$Url, [string]$Rota, [hashtable]$Corpo = @{}) {
     $chave = Read-GestaoSegredo 'central'
     if (-not $chave) { throw 'A chave da Central não está neste PC. Rode o instalador sem opções primeiro.' }
     $bytes = [Text.Encoding]::UTF8.GetBytes(($Corpo | ConvertTo-Json -Compress))
-    for ($i = 1; $i -le 4; $i++) {
+    $max = 12
+    for ($i = 1; $i -le $max; $i++) {
         try {
             return Invoke-RestMethod -Method Post -Uri "$Url/admin/$Rota" -Headers @{ 'x-central-chave' = $chave.Segredo } `
                 -ContentType 'application/json; charset=utf-8' -Body $bytes -TimeoutSec 60
         } catch {
             $msg = $_.ErrorDetails.Message
             $codigo = 0; try { $codigo = [int]$_.Exception.Response.StatusCode } catch { }
-            # Logo depois de publicar, o Cloudflare pode levar alguns segundos para usar o código e os segredos novos.
-            if ($i -lt 4 -and ($codigo -eq 0 -or $codigo -eq 401 -or $codigo -ge 500)) { Start-Sleep -Seconds 5; continue }
+            # Logo depois de publicar, o Cloudflare pode levar alguns segundos para usar o código e os segredos novos,
+            # e um endereço *.workers.dev recém-criado pode levar um ou dois minutos para entrar no ar.
+            if ($i -lt $max -and ($codigo -eq 0 -or $codigo -eq 401 -or $codigo -ge 500)) {
+                if ($i -eq 2) { Write-Host '     Esperando o endereço da Central ficar no ar (pode levar até 2 minutos)...' }
+                Start-Sleep -Seconds 10; continue
+            }
             if ($msg) { try { $j = $msg | ConvertFrom-Json; if ($j.erro) { throw "A Central respondeu: $($j.erro)" } } catch [System.ArgumentException] { } }
             throw "A Central não respondeu (HTTP $codigo)."
         }
@@ -170,13 +186,20 @@ if ($conteudo -match 'id = "PREENCHER_PELO_INSTALADOR"') {
     Write-Host '     Espaço de dados criado.'
 }
 $pub = Invoke-Wrangler @('deploy') -Capturar
-if ($pub.Texto -notmatch 'https://[a-z0-9.-]+\.workers\.dev') {
-    # Primeira vez na conta: o Cloudflare pede um nome para o endereço *.workers.dev (o wrangler pergunta aqui).
-    Write-Host '     O Cloudflare vai pedir um nome para o seu endereço (algo como "lucas-apostas"); responda na janela.'
-    $null = Invoke-Wrangler @('deploy')
+# Primeira vez na conta: falta escolher o nome do endereço *.workers.dev. O Cloudflare dá o link da página certa;
+# o instalador abre no navegador e espera você escolher.
+for ($tentativa = 1; $tentativa -le 3 -and $pub.Texto -match '(https://dash\.cloudflare\.com/[0-9a-f]+/workers/onboarding)'; $tentativa++) {
+    $painel = $Matches[1]
+    Write-Host ''
+    Write-Host '     Falta escolher o nome do seu endereço no Cloudflare (só desta primeira vez).' -ForegroundColor Yellow
+    Write-Host '     O navegador vai abrir na página certa: escolha um nome (ex.: lucas-apostas), confirme e volte aqui.'
+    Write-Host "     (Se não abrir: $painel)"
+    Start-Process $painel
+    $null = Read-Host '     Quando terminar no navegador, aperte Enter aqui'
+    Write-Host '     Publicando de novo...'
     $pub = Invoke-Wrangler @('deploy') -Capturar
 }
-if ($pub.Codigo -ne 0 -or $pub.Texto -notmatch '(https://[a-z0-9.-]+\.workers\.dev)') { Write-Host $pub.Texto; throw 'A publicação do Worker falhou (veja acima).' }
+if ($pub.Codigo -ne 0 -or $pub.Texto -notmatch '(https://[a-z0-9.-]+\.workers\.dev)') { Write-Host $pub.Texto; throw 'A publicação do Worker falhou (veja acima). Rode o instalador de novo.' }
 $url = $Matches[1]
 Write-Host "     Worker publicado em $url"
 if ($SoAtualizar) {
